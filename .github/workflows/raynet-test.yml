@@ -1,0 +1,38 @@
+# Read-only check of the Raynet connection. The repository is public, so the log shows only
+# HTTP codes and counts, never a response body.
+name: Raynet – zkouška připojení
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Zkouška čtení
+        env:
+          RAYNET_INSTANCE: ${{ secrets.RAYNET_INSTANCE }}
+          RAYNET_USERNAME: ${{ secrets.RAYNET_USERNAME }}
+          RAYNET_API_KEY: ${{ secrets.RAYNET_API_KEY }}
+        run: |
+          for name in RAYNET_INSTANCE RAYNET_USERNAME RAYNET_API_KEY; do
+            if [ -z "${!name}" ]; then echo "CHYBI tajemstvi $name"; missing=1; fi
+          done
+          [ -z "$missing" ] || exit 1
+          probe() {
+            code=$(curl -sS -m 30 -o body.json -D head.txt -w '%{http_code}' -u "$RAYNET_USERNAME:$RAYNET_API_KEY" \
+              -H "X-Instance-Name: $RAYNET_INSTANCE" "https://app.raynet.cz/api/v2/$2" || echo "000")
+            count=$(jq -r 'if type == "object" then (.totalCount // (.data | if type == "array" then length else "-" end)) else "-" end' body.json 2>/dev/null || echo "-")
+            left=$(grep -i '^x-ratelimit-remaining:' head.txt | tr -d '\r' | awk '{print $2}')
+            echo "$1: HTTP $code, zaznamu $count, zbyva volani ${left:--}"
+            rm -f body.json head.txt
+          }
+          probe "leady" "lead/?limit=1"
+          probe "leady podle ICO" "lead/?limit=1&regNumber=00000000"
+          probe "firmy" "company/?limit=1"
+          probe "uzivatele" "userAccount/"
+          probe "faze leadu" "leadPhase/"
+          probe "kategorie leadu" "leadCategory/"
+          probe "zdroje kontaktu" "contactSource/"
+          probe "teritoria" "territory/"
