@@ -46,6 +46,7 @@ Interní aplikace pro vedení A4M: řízení vlastnictví IČO v Siebelu a pří
 - Od 26. 11. 2026 navíc: import se sloupcem „Stav z robota“ (ANO / NE / ANO - doplň do Siebelu), třináctý stav `neni_v_siebelu`, obrazovka Lhůty se souborem vrácení statusů a prodloužením o 30 dní. Rozhodnutí jsou v `docs/00-zadani.md`, Změny z 26. 11. 2026.
 - Zálohy běží od 26. 11. 2026 (workflow `zalohy.yml`, každou noc, šifrované klíčem Thomase, R2 s jurisdikcí EU, 30 dní); první záloha prošla. Zkouška obnovy ze zálohy zatím neproběhla.
 - Od 26. 11. 2026 dále: import se sloupcem Operátor, tabulka rozdílů s volbou Přepsat / Nechat u všech sloupců (výchozí Přepsat), stáří údajů s filtry a ikonou hodin, historie údajů u IČO (`company_changes`).
+- Od 30. 11. 2026: dávky na očištění (`cohorts`, `cohort_members`, obrazovka Dávky), import s volbou účelu (`imports.purpose`: database / cleaning / robot_result), soubor na prodloužení za dávku. GitHub se z této relace ovládá přes `gh api` (REST), ne přes MCP nástroje.
 - Funkce `api` používá knihovnu `postgres` verze 3. Verze 4 se v Supabase Edge Functions zasekávala na větších odpovědích (požadavek visel 150 s), neaktualizovat bez zkoušky na ostrém prostředí.
 - Nepostaveno: plánovač a fronta úloh.
 - Rozhodnuto 19. 11. 2026: Supabase na tarifu zdarma, zálohy vlastní a šifrované.

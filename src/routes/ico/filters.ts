@@ -38,6 +38,8 @@ export interface ListState {
 	hasPhone: string;
 	/** Never verified: 'state', 'phone', 'ico'. */
 	unverified: string[];
+	/** Answer of the robot in a batch: 'owned', 'other_owner', 'missing_in_siebel', NONE = no answer. */
+	robotOutcome: string[];
 	roundsMin: string;
 	roundsMax: string;
 	icoValid: string;
@@ -61,7 +63,8 @@ const LIST_PARAMS: [ListKey, string][] = [
 	['cohortId', 'cohort'],
 	['channel', 'channel'],
 	['salesRepId', 'rep'],
-	['unverified', 'unver']
+	['unverified', 'unver'],
+	['robotOutcome', 'robot']
 ];
 const TEXT_PARAMS: [ListKey, string][] = [
 	['q', 'q'],
@@ -112,6 +115,7 @@ export const MORE_FILTER_KEYS: ListKey[] = [
 	'stateVerifiedTo',
 	'hasPhone',
 	'unverified',
+	'robotOutcome',
 	'roundsMin',
 	'roundsMax',
 	'icoValid',
@@ -147,6 +151,7 @@ export function emptyState(): ListState {
 		stateVerifiedTo: '',
 		hasPhone: '',
 		unverified: [],
+		robotOutcome: [],
 		roundsMin: '',
 		roundsMax: '',
 		icoValid: '',
@@ -231,6 +236,7 @@ export function toApiArgs(s: ListState) {
 			stateVerifiedTo: s.stateVerifiedTo,
 			hasPhone: s.hasPhone,
 			unverified: s.unverified,
+			robotOutcome: s.robotOutcome,
 			roundsMin: s.roundsMin,
 			roundsMax: s.roundsMax,
 			icoValid: s.icoValid,

@@ -37,6 +37,7 @@ const DATE_RANGES = [
 const VERIFIED_RANGES = ['icoVerified', 'operatorVerified', 'stateVerified'] as const;
 /** Kinds of information that can be filtered as "never verified". */
 const FRESHNESS_KINDS = ['state', 'phone', 'ico'] as const;
+const ROBOT_OUTCOME_KEYS = ['owned', 'other_owner', 'missing_in_siebel'] as const;
 type DateRangeKey = (typeof DATE_RANGES)[number][0] | (typeof VERIFIED_RANGES)[number];
 
 /** A timestamp belongs to the calendar day it has in Czech time (the database session runs in UTC). */
@@ -62,6 +63,8 @@ export interface CompanyFilter {
 	icoValid: 'yes' | 'no' | 'unknown' | null;
 	/** 'yes' = has at least one phone number, 'no' = has none. */
 	hasPhone: 'yes' | 'no' | null;
+	/** Answer of the robot within the batches chosen in cohortId (or any batch): outcome keys, NONE = no answer yet. */
+	robotOutcome: string[];
 	/** Information that was never verified: 'state', 'phone' (no number with a verified operator), 'ico'. */
 	unverified: string[];
 }
@@ -138,6 +141,7 @@ export function parseFilter(args: any): CompanyFilter {
 	if (f.hasPhone !== undefined && f.hasPhone !== null && f.hasPhone !== '' && hasPhone === null) invalid('kontakt');
 	return {
 		hasPhone,
+		robotOutcome: listOf(f.robotOutcome, ROBOT_OUTCOME_KEYS, 'výsledek robota', true),
 		unverified: listOf(f.unverified, FRESHNESS_KINDS, 'neověřené údaje'),
 		search,
 		state: listOf(f.state, STATES, 'stav'),
@@ -209,7 +213,14 @@ export function buildWhere(filter: CompanyFilter): Where {
 	anyOf('c.subject_type', filter.subjectType, 'text');
 	anyOf('c.region_code', filter.regionCode, 'text');
 	anyOf('c.district_code', filter.districtCode, 'text');
-	anyOf('c.cohort_id', filter.cohortId, 'integer');
+	if (filter.cohortId.length) {
+		const ids = filter.cohortId.filter((v): v is number => v !== NONE);
+		const parts: string[] = [];
+		// An IČO may have gone through several batches: membership decides, the column holds only the latest.
+		if (ids.length) parts.push(`(c.cohort_id = any(${p(ids)}::int[]) or exists (select 1 from cohort_members cm where cm.ico = c.ico and cm.cohort_id = any(${p(ids)}::int[])))`);
+		if (filter.cohortId.includes(NONE)) parts.push('(c.cohort_id is null and not exists (select 1 from cohort_members cm where cm.ico = c.ico))');
+		conditions.push(parts.length > 1 ? `(${parts.join(' or ')})` : parts[0]);
+	}
 	anyOf('c.channel', filter.channel, 'text');
 	anyOf('c.sales_rep_id', filter.salesRepId, 'integer');
 
@@ -231,6 +242,16 @@ export function buildWhere(filter: CompanyFilter): Where {
 	if (operatorVerified?.to) phone.push(`ph.operator_verified_at < ${dayAfter(operatorVerified.to)}`);
 	if (phone.length) conditions.push(`c.ico in (select ph.ico from company_phones ph where ${phone.join(' and ')})`);
 
+	if (filter.robotOutcome.length) {
+		const real = filter.robotOutcome.filter((v) => v !== NONE);
+		const cohorts = filter.cohortId.filter((v): v is number => v !== NONE);
+		const parts: string[] = [];
+		if (real.length) parts.push(`m.robot_outcome = any(${p(real)}::text[])`);
+		if (filter.robotOutcome.includes(NONE)) parts.push('m.robot_outcome is null');
+		conditions.push(
+			`exists (select 1 from cohort_members m where m.ico = c.ico${cohorts.length ? ` and m.cohort_id = any(${p(cohorts)}::int[])` : ''} and (${parts.join(' or ')}))`
+		);
+	}
 	if (filter.hasPhone === 'yes') conditions.push('exists (select 1 from company_phones hp where hp.ico = c.ico)');
 	if (filter.hasPhone === 'no') conditions.push('not exists (select 1 from company_phones hp where hp.ico = c.ico)');
 	if (filter.unverified.includes('state')) conditions.push('c.state_verified_at is null');

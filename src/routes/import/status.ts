@@ -15,6 +15,10 @@ export interface ImportSummary {
 	validatedRows: number;
 	counts: { new: number; update: number; duplicate: number; invalidIco: number; error: number; warning: number } | null;
 	applied: { throughRow: number; new: number; updated: number; unchanged: number; phones: number };
+	/** 'database' | 'cleaning' (new batch for the robot) | 'robot_result' (answer of the robot to a batch) */
+	purpose?: string;
+	cohortId?: number | null;
+	cohortName?: string | null;
 	/** Column "Stav z robota": IČO per outcome; absent when the file has no such column. */
 	robot?: { owned: number; otherOwner: number; missing: number; skipped: number } | null;
 	createdAt: string;

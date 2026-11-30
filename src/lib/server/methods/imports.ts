@@ -24,6 +24,8 @@ import {
 import { HOLDER_LABELS, isCompanyState, stateLabel } from '../../states.ts';
 import type { ImportField, ImportRules, RawRow, RowErrorCode, RowWarning } from '../../import/rows.ts';
 
+/** 'database' = master list, 'cleaning' = a new batch sent to the robot, 'robot_result' = the robot's answer to a batch. */
+type ImportPurpose = 'database' | 'cleaning' | 'robot_result';
 type ImportStatus = 'uploading' | 'uploaded' | 'validated' | 'applying' | 'applied' | 'cancelled';
 
 interface ImportRow {
@@ -57,12 +59,16 @@ interface ImportRow {
 	applied_at: Date | null;
 	cancelled_at: Date | null;
 	rows_purged_at: Date | null;
+	purpose: ImportPurpose;
+	cohort_id: number | null;
+	cohort_name: string | null;
 }
 
 const IMPORT_COLUMNS = `id, filename, sheet_name, status, mapping, rules, declared_rows, empty_rows, received_rows,
 	validated_rows, rows_new, rows_update, rows_duplicate, rows_invalid_ico, rows_error, rows_warning,
 	applied_through_row, applied_new, applied_updated, applied_unchanged, applied_phones, created_at, created_by_name,
-	uploaded_at, validated_at, confirmed_at, confirmed_by_name, applied_at, cancelled_at, rows_purged_at`;
+	uploaded_at, validated_at, confirmed_at, confirmed_by_name, applied_at, cancelled_at, rows_purged_at,
+	purpose, cohort_id, cohort_name`;
 
 /** Shape sent to the browser. */
 function summary(row: ImportRow) {
@@ -102,7 +108,10 @@ function summary(row: ImportRow) {
 		confirmedByName: row.confirmed_by_name,
 		appliedAt: row.applied_at,
 		cancelledAt: row.cancelled_at,
-		rowsPurgedAt: row.rows_purged_at
+		rowsPurgedAt: row.rows_purged_at,
+		purpose: row.purpose ?? 'database',
+		cohortId: row.cohort_id === null || row.cohort_id === undefined ? null : Number(row.cohort_id),
+		cohortName: row.cohort_name ?? null
 	};
 }
 
@@ -487,9 +496,66 @@ async function applyChunk(ctx: Ctx, imp: ImportRow, fromRow: number, toRow: numb
 		);
 	}
 
+	if (imp.cohort_id) await addToCohort(ctx, imp, range);
+
 	await applyRobotStatus(ctx, imp, range, !Array.isArray(chosen) || chosen.includes('robot_status'), Array.isArray(chosen) && chosen.includes('owned_from'));
 
+	if (imp.cohort_id) {
+		// What the robot answered for the members of the batch.
+		await ctx.db.run(
+			`update cohort_members m set robot_outcome = r.parsed->>'robot_outcome', result_at = $5
+			 from import_rows r
+			 where r.import_id = $1 and r.row_no > $2 and r.row_no <= $3 and r.status in ('new', 'update')
+				and r.parsed ? 'robot_outcome' and m.cohort_id = $4 and m.ico = r.ico`,
+			[...range, imp.cohort_id, ctx.now()]
+		);
+	}
+
 	return { inserted: insertedIcos.length, updated, unchanged: usable - insertedIcos.length - updated, phones };
+}
+
+/**
+ * Members of the batch this import belongs to. A new batch ('cleaning') also sends its IČO to the
+ * robot: those the import may move (pool, filter, missing in Siebel) go to u_robota_ocisteni with a
+ * history row; an IČO in another state (with an owner, a customer…) is listed in the batch but
+ * keeps its state.
+ */
+async function addToCohort(ctx: Ctx, imp: ImportRow, range: (number | string)[]): Promise<void> {
+	await ctx.db.run(
+		`insert into cohort_members (cohort_id, ico, added_at)
+		 select $4, r.ico, $5 from import_rows r
+		 where r.import_id = $1 and r.row_no > $2 and r.row_no <= $3 and r.status in ('new', 'update')
+		 on conflict (cohort_id, ico) do nothing`,
+		[...range, imp.cohort_id, ctx.now()]
+	);
+	if (imp.purpose !== 'cleaning') return;
+	await ctx.db.run(
+		`with l as (
+			select c.ico, c.state as from_state,
+				case when c.holder_login is null then c.holder_type else c.holder_type || ':' || c.holder_login end as holder
+			from companies c
+			join import_rows r on r.ico = c.ico
+			where r.import_id = $1 and r.row_no > $2 and r.row_no <= $3 and r.status in ('new', 'update')
+				and c.state <> 'u_robota_ocisteni'
+				and exists (select 1 from state_transitions st
+					where st.from_state = c.state and st.to_state = 'u_robota_ocisteni' and st.enabled)
+			for update of c
+		), u as (
+			update companies c set state = 'u_robota_ocisteni', cohort_id = $4 from l where c.ico = l.ico returning c.ico
+		)
+		insert into company_state_history
+			(ico, at, from_state, to_state, from_holder, to_holder, reason_code, note, cohort_id, source, actor_id, actor_name)
+		select l.ico, $5, l.from_state, 'u_robota_ocisteni', l.holder, l.holder, 'robot_uploaded', $6, $4, 'import', $7, $8
+		from l join u on u.ico = l.ico`,
+		[...range, imp.cohort_id, ctx.now(), `Import č. ${imp.id}`, ctx.actor.id, ctx.actor.name]
+	);
+	// IČO that were already at the robot or beyond still belong to this batch.
+	await ctx.db.run(
+		`update companies c set cohort_id = $4 from import_rows r
+		 where r.import_id = $1 and r.row_no > $2 and r.row_no <= $3 and r.status in ('new', 'update')
+			and c.ico = r.ico and c.cohort_id is distinct from $4`,
+		[...range, imp.cohort_id]
+	);
 }
 
 /** Calendar day in Czech time, wherever the server runs. */
@@ -531,7 +597,9 @@ async function applyRobotStatus(
 		), l as (
 			select c.ico, c.state as from_state, c.cohort_id, t.outcome, coalesce(t.owned_from, $4::date) as owned_from,
 				case when c.holder_login is null then c.holder_type else c.holder_type || ':' || c.holder_login end as from_holder,
-				case t.outcome when 'owned' then 'superuser' when 'missing_in_siebel' then 'neni_v_siebelu' else c.state end as to_state
+				case t.outcome when 'owned' then 'superuser' when 'missing_in_siebel' then 'neni_v_siebelu'
+					-- "NE": the robot did not take it. An IČO that was waiting at the robot goes back to the pool.
+					else case when c.state = 'u_robota_ocisteni' then 'v_poolu' else c.state end end as to_state
 			from companies c join t on t.ico = c.ico
 			where c.state = any($5::text[])
 				-- A company still in the default state that nobody confirmed takes the state always;
@@ -759,7 +827,7 @@ interface DiffSpec {
 const ROBOT_TARGET = `case r.parsed->>'robot_outcome'
 	when 'owned' then 'superuser/superuser'
 	when 'missing_in_siebel' then 'neni_v_siebelu/' || c.holder_type
-	when 'other_owner' then c.state || '/jiny_partner' end`;
+	when 'other_owner' then (case when c.state = 'u_robota_ocisteni' then 'v_poolu' else c.state end) || '/jiny_partner' end`;
 
 function diffSpecs(robotStates: string[]): Record<DiffField, DiffSpec> {
 	// Only known state names reach the SQL text.
@@ -899,12 +967,34 @@ export const methods: MethodMap = {
 		const mapping = cleanMapping(args?.mapping);
 		const headerMap = cleanHeaderMap(args?.headerMap);
 		const sheetName = args?.sheetName ? String(args.sheetName).slice(0, 100) : null;
+		const purpose: ImportPurpose = args?.purpose === 'cleaning' || args?.purpose === 'robot_result' ? args.purpose : 'database';
+		if (args?.purpose !== undefined && args?.purpose !== null && args.purpose !== purpose) {
+			throw new AppError('purpose_invalid', 'Neznámý účel importu.');
+		}
+		let cohortId: number | null = null;
+		let cohortName: string | null = null;
+		if (purpose === 'cleaning') {
+			cohortName = String(args?.cohortName ?? '').trim().slice(0, 80);
+			if (!cohortName) throw new AppError('cohort_name_missing', 'Zadejte název dávky na očištění.');
+			if (await ctx.db.one('select 1 from cohorts where code = $1', [cohortName])) {
+				throw new AppError('cohort_name_taken', `Dávka s názvem „${cohortName}“ už existuje. Zvolte jiný název.`, 409);
+			}
+		} else if (purpose === 'robot_result') {
+			cohortId = Math.floor(Number(args?.cohortId));
+			const cohort = Number.isInteger(cohortId) ? await ctx.db.one<{ code: string }>('select code from cohorts where id = $1', [cohortId]) : null;
+			if (!cohort) throw new AppError('cohort_not_found', 'Dávka, ke které výstup z robota patří, neexistuje.', 404);
+			cohortName = cohort.code;
+			if (!mapping.robot_status?.length) {
+				throw new AppError('robot_column_missing', 'Výstup z robota musí mít sloupec „Stav z robota“. Přiřaďte ho v kroku Sloupce souboru.');
+			}
+		}
 
 		return inTransaction(ctx, async (tx) => {
 			const row = await tx.db.one<ImportRow>(
-				`insert into imports (filename, sheet_name, status, mapping, declared_rows, empty_rows, created_at, created_by, created_by_name)
-				 values ($1, $2, 'uploading', $3::jsonb, $4, $5, $6, $7, $8) returning ${IMPORT_COLUMNS}`,
-				[filename, sheetName, JSON.stringify(mapping), declared, empty, tx.now(), tx.actor.id, tx.actor.name]
+				`insert into imports (filename, sheet_name, status, mapping, declared_rows, empty_rows, created_at, created_by, created_by_name,
+					purpose, cohort_id, cohort_name)
+				 values ($1, $2, 'uploading', $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11) returning ${IMPORT_COLUMNS}`,
+				[filename, sheetName, JSON.stringify(mapping), declared, empty, tx.now(), tx.actor.id, tx.actor.name, purpose, cohortId, cohortName]
 			);
 			// Remembered through the settings helper: size cap and a settings.update audit row with old and new value.
 			const remembered = Object.keys(headerMap).length
@@ -1064,6 +1154,20 @@ export const methods: MethodMap = {
 				if (args?.confirm !== true) {
 					throw new AppError('confirm_required', 'Zápis importu je potřeba výslovně potvrdit.', 409);
 				}
+				// A batch for cleaning comes into being when its import is confirmed.
+				if (imp.purpose === 'cleaning' && !imp.cohort_id) {
+					const cohort = await tx.db.one<{ id: number }>(
+						`insert into cohorts (code, status, sent_on, created_by, created_at) values ($1, 'at_robot', $2::date, $3, $4) returning id`,
+						[imp.cohort_name, czechToday(tx.now()), tx.actor.id, tx.now()]
+					);
+					await tx.db.run('update imports set cohort_id = $2 where id = $1', [id, cohort!.id]);
+					await audit(tx, 'cohort.created', {
+						entity: 'cohort',
+						entityId: cohort!.id,
+						description: `Založena dávka na očištění „${imp.cohort_name}“ (import č. ${id})`,
+						details: { import_id: id, rows: (imp.rows_new ?? 0) + (imp.rows_update ?? 0) }
+					});
+				}
 				// Fields whose differing values this import may overwrite (absent = by the setting).
 				let overwrite: string[] | null = null;
 				if (args?.overwrite !== undefined && args?.overwrite !== null) {
@@ -1119,6 +1223,16 @@ export const methods: MethodMap = {
 			// Finished: clean rows are no longer needed, problem rows stay for the report.
 			await tx.db.run(`delete from import_rows where import_id = $1 and status in ('new', 'update') and warnings is null`, [id]);
 			await tx.db.run(`update imports set status = 'applied', applied_at = $2 where id = $1`, [id, tx.now()]);
+			if (imp.cohort_id) {
+				// The batch has an answer from the robot as soon as one of its members has a result.
+				await tx.db.run(
+					`update cohorts co set status = 'on_superuser', result_on = coalesce(co.result_on, $2::date),
+						day_zero_on = coalesce(co.day_zero_on, $2::date)
+					 where co.id = $1 and co.status in ('draft', 'file_ready', 'at_robot')
+						and exists (select 1 from cohort_members m where m.cohort_id = co.id and m.robot_outcome is not null)`,
+					[imp.cohort_id, czechToday(tx.now())]
+				);
+			}
 			await audit(tx, 'import.applied', {
 				entity: 'import',
 				entityId: id,

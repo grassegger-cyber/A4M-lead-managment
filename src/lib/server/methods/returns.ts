@@ -121,6 +121,14 @@ export const methods: MethodMap = {
 			params.push(value);
 			conditions.push(`c.ownership_ends_on ${op} $${params.length}::date`);
 		}
+		// A file for one batch: only its members.
+		let cohortId: number | null = null;
+		if (args?.cohortId !== undefined && args?.cohortId !== null && args?.cohortId !== '') {
+			cohortId = Math.floor(Number(args.cohortId));
+			if (!Number.isInteger(cohortId) || cohortId < 1) throw new AppError('cohort_invalid', 'Neplatná dávka.');
+			params.push(cohortId);
+			conditions.push(`c.ico in (select m.ico from cohort_members m where m.cohort_id = $${params.length})`);
+		}
 		return inTransaction(ctx, async (tx) => {
 			const found = await tx.db.query<{ ico: string; extended: boolean }>(
 				`select c.ico, (c.ownership_extended_on is not null) as extended
@@ -133,8 +141,8 @@ export const methods: MethodMap = {
 			const extendCount = found.filter((r) => !r.extended).length;
 			const blankCount = found.length - extendCount;
 			const created = await tx.db.one<{ id: number }>(
-				`insert into status_returns (created_at, created_by, created_by_name, filter, total, extend_count, blank_count)
-				 values ($1, $2, $3, $4::jsonb, $5, $6, $7) returning id`,
+				`insert into status_returns (created_at, created_by, created_by_name, filter, total, extend_count, blank_count, cohort_id)
+				 values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8) returning id`,
 				[
 					tx.now(),
 					tx.actor.id,
@@ -142,7 +150,8 @@ export const methods: MethodMap = {
 					JSON.stringify({ endsFrom: args?.endsFrom ?? null, endsTo: args?.endsTo ?? null }),
 					found.length,
 					extendCount,
-					blankCount
+					blankCount,
+					cohortId
 				]
 			);
 			const id = Number(created!.id);

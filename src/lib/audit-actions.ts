@@ -11,6 +11,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'auth.password_change_failed': 'Neúspěšná změna hesla',
 	'company.state_change': 'Změna stavu IČO',
 	'company.dates_override': 'Ruční přepsání data',
+	'cohort.created': 'Založena dávka na očištění',
 	'export.companies': 'Export IČO do Excelu',
 	'export.returned_statuses': 'Soubor vrácení statusů',
 	'returns.confirmed': 'Soubor vrácení statusů odeslán',
@@ -36,6 +37,7 @@ export const AUDIT_AREA_LABELS: Record<string, string> = {
 	import: 'Import',
 	imports: 'Import',
 	export: 'Export',
+	cohort: 'Dávky na očištění',
 	returns: 'Lhůty a vrácení statusů',
 	settings: 'Nastavení',
 	seed: 'Zkušební data'

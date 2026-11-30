@@ -413,6 +413,17 @@
 					bind:value={form.icoValid}
 					onchange={() => apply()}
 				/>
+				<MultiSelect
+					label="Výsledek robota"
+					options={[
+						{ value: 'owned', label: 'Převzato (jsme vlastníkem)' },
+						{ value: 'other_owner', label: 'Nepuštěno (jiný vlastník)' },
+						{ value: 'missing_in_siebel', label: 'Není v Siebelu' },
+						{ value: NONE, label: 'Bez odpovědi' }
+					]}
+					bind:value={form.robotOutcome}
+					onchange={() => apply()}
+				/>
 				<Select
 					label="Kontakt"
 					placeholder="Vše"

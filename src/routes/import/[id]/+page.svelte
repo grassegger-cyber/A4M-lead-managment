@@ -595,6 +595,9 @@
 					</table>
 				</div>
 				<div class="toolbar decide">
+					{#if imp.cohortId}
+						<Button href="/davky/{imp.cohortId}">Otevřít dávku „{imp.cohortName}“</Button>
+					{/if}
 					<Button href="/ico?state=v_poolu" variant="secondary">Zobrazit IČO v poolu</Button>
 					<Button href="/import" variant="ghost">Další import</Button>
 				</div>

@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import { call } from '$lib/api';
-	import { formatDateTime, formatNumber, plural } from '$lib/format';
+	import { formatDate, formatDateTime, formatNumber, plural } from '$lib/format';
 	import { cellText, columnLetter } from '$lib/import/cells';
 	import { guessMapping, headerKey, isEmptyRawRow } from '$lib/import/rows';
 	import type { ImportField, RawRow } from '$lib/import/rows';
@@ -37,6 +38,14 @@
 
 	let config = $state<Config | null>(null);
 	let configError = $state<string | null>(null);
+
+	// ---------- what the import is for ----------
+	// Arriving from a batch (?davka=<id>) the file is the answer of the robot to that batch.
+	const resultCohortId = $derived(Number(page.url.searchParams.get('davka')) || null);
+	const resultCohortName = $derived(page.url.searchParams.get('nazev') ?? '');
+	let chosenPurpose = $state<'database' | 'cleaning'>('database');
+	const purpose = $derived<'database' | 'cleaning' | 'robot_result'>(resultCohortId ? 'robot_result' : chosenPurpose);
+	let cohortName = $state(`Očištění ${formatDate(new Date())}`);
 
 	// ---------- step 1: file ----------
 	let step = $state<'file' | 'mapping' | 'uploading'>('file');
@@ -261,7 +270,10 @@
 				declaredRows: dataRows,
 				emptyRows,
 				mapping,
-				headerMap
+				headerMap,
+				purpose,
+				...(purpose === 'cleaning' ? { cohortName: cohortName.trim() } : {}),
+				...(purpose === 'robot_result' ? { cohortId: resultCohortId } : {})
 			});
 			importId = imp.id;
 			sent = 0;
@@ -378,6 +390,36 @@
 {#if configError}
 	<div class="panel panel-pad"><p class="alert" role="alert">{configError}</p></div>
 {:else if step === 'file'}
+	{#if purpose === 'robot_result'}
+		<div class="panel panel-pad purpose-note">
+			<p><strong>Výstup z robota k dávce „{resultCohortName || `č. ${resultCohortId}`}“.</strong></p>
+			<p class="text-muted">
+				Soubor musí mít sloupec IČO a sloupec „Stav z robota“ (ANO / NE / ANO - doplň do Siebelu). Výsledek se zapíše k IČO této dávky.
+			</p>
+		</div>
+	{:else}
+		<div class="panel panel-pad purpose" role="radiogroup" aria-label="K čemu soubor slouží">
+			<label class="option" class:on={chosenPurpose === 'database'}>
+				<input type="radio" name="purpose" value="database" bind:group={chosenPurpose} />
+				<span>
+					<strong>Do databáze IČO</strong>
+					<span class="text-muted">Nová IČO se založí, u stávajících se doplní údaje.</span>
+				</span>
+			</label>
+			<label class="option" class:on={chosenPurpose === 'cleaning'}>
+				<input type="radio" name="purpose" value="cleaning" bind:group={chosenPurpose} />
+				<span>
+					<strong>Na očištění (nová dávka pro robota)</strong>
+					<span class="text-muted">Seznam IČO, který posíláte robotovi. Vznikne dávka, ke které pak nahrajete výstup z robota.</span>
+				</span>
+			</label>
+			{#if chosenPurpose === 'cleaning'}
+				<div class="cohort-name">
+					<Field label="Název dávky" bind:value={cohortName} maxlength={80} required />
+				</div>
+			{/if}
+		</div>
+	{/if}
 	<!-- Drop area: a plate with a dashed frame inside; the frame darkens while a file is dragged over it. -->
 	<div
 		class="panel drop"
@@ -397,7 +439,9 @@
 	>
 		<span class="drop-icon"><FileSpreadsheet size={28} /></span>
 		<div class="drop-text">
-			<p class="drop-title">Vyberte kmenový Excel (.xlsx)</p>
+			<p class="drop-title">
+				{purpose === 'robot_result' ? 'Vyberte výstup z robota (.xlsx)' : purpose === 'cleaning' ? 'Vyberte seznam IČO pro robota (.xlsx)' : 'Vyberte kmenový Excel (.xlsx)'}
+			</p>
 			<p class="text-muted">
 				Soubor se přečte v prohlížeči. Na server se pošlou jen sloupce, které v dalším kroku namapujete. Do databáze se nic nezapíše,
 				dokud zápis nepotvrdíte.
@@ -880,5 +924,46 @@
 	}
 	.map-toggle {
 		margin-top: var(--space-3);
+	}
+	.purpose {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--space-3);
+		margin-bottom: var(--space-3);
+	}
+	.purpose-note {
+		margin-bottom: var(--space-3);
+	}
+	.option {
+		display: flex;
+		gap: 12px;
+		align-items: flex-start;
+		padding: 16px 18px;
+		border-radius: 16px;
+		border: 1px solid var(--line, rgba(11, 27, 51, 0.12));
+		cursor: pointer;
+	}
+	.option.on {
+		border-color: var(--ink);
+		box-shadow: inset 0 0 0 1px var(--ink);
+	}
+	.option input {
+		width: 20px;
+		height: 20px;
+		margin-top: 2px;
+		accent-color: var(--ink);
+		flex: none;
+	}
+	.option span span {
+		display: block;
+	}
+	.cohort-name {
+		grid-column: 1 / -1;
+		max-width: 420px;
+	}
+	@media (max-width: 900px) {
+		.purpose {
+			grid-template-columns: 1fr;
+		}
 	}
 </style>
