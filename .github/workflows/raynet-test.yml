@@ -26,6 +26,8 @@ jobs:
           case "$RAYNET_INSTANCE" in *" "*) echo "POZOR: RAYNET_INSTANCE obsahuje mezeru";; esac
           case "$RAYNET_USERNAME" in *@*) ;; *) echo "POZOR: RAYNET_USERNAME neni e-mail";; esac
           echo "delka nazvu instance: ${#RAYNET_INSTANCE} znaku"
+          lower="${RAYNET_INSTANCE,,}"
+          if [ "$lower" != "$RAYNET_INSTANCE" ]; then echo "POZOR: RAYNET_INSTANCE ma velka pismena, zkousim malymi"; RAYNET_INSTANCE="$lower"; fi
           probe() {
             code=$(curl -sS -m 30 -o body.json -D head.txt -w '%{http_code}' -u "$RAYNET_USERNAME:$RAYNET_API_KEY" \
               -H "X-Instance-Name: $RAYNET_INSTANCE" "https://app.raynet.cz/api/v2/$2" || echo "000")
