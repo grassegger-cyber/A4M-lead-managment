@@ -255,3 +255,11 @@ Tento oddíl doplňuje text výše, který zůstává beze změny. Kde se od ně
    - Semafor s barvami a pole Držet / Pustit pro obchodníky v Raynetu se nestaví. Kontakt se zájmem obchodník převede na klienta a IČO si v Siebelu převede na svůj login sám; co klientem není, posuzuje Thomas jednotlivě.
    - Ověření v Siebelu: vlastníka, datum navlastnění a platnost příležitosti zjišťuje agent Claude klikáním v Siebelu. Aplikace pro něj připraví seznam IČO a jeho výsledek naimportuje. Zdrojový soubor agenta dodá Thomas, bez něj se nezačíná.
    - Fáze po dávce (login OZ, pravidla podle důvodu prohry, plovák, karanténa, návrat) je odložena.
+7. **Další upřesnění procesu** (odpovědi Thomase 30. 11. 2026):
+   - Ověření operátora (CheckMobi) je samostatná funkce: Thomas vybere IČO filtrem a pošle jejich telefony přes API na ověření. S importním souborem nesouvisí; operátor může být uveden i v něm.
+   - Soubor pro robota Thomas buď vyrobí bokem a nahraje, nebo ho z vybraných IČO vytvoří aplikace. Generátor potřebuje vzor souboru robota (podklad Thomase).
+   - Kanál se při sestavení dávky neurčuje. Určí se až tím, komu Thomas z rybníku přidělí leady (konkrétní OZ, nebo operátorky), a to i u IČO, která teprve půjdou přes robota.
+   - IČO bez statusu před koncem lhůty: aplikace status sama nepřidělí, jen Thomase upozorní (kolik IČO, do kdy). Thomas je vybere filtrem a status nastaví hromadně.
+   - IČO založené ručně v Siebelu je buď na OZ, nebo na Thomasovi; vlastník se u něj neeviduje a lhůta neběží. Otevřené: stav, ve kterém takové IČO je (návrh: nový stav „Založeno v Siebelu“).
+   - Neaktivní IČO nejde obchodovat, nic dalšího se s ním neděje (stav `neaktivni_ico`). Otevřené: jakým statusem se vrací v souboru pro robota.
+   - „Neuvolní se“ = výsledek NE od robota. Tato IČO nejsou na superuseru, do souboru statusů nepatří.
