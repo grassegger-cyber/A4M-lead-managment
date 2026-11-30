@@ -245,3 +245,13 @@ Tento oddíl doplňuje text výše, který zůstává beze změny. Kde se od ně
 3. Závěrečné statusy po 60 dnech (Dovoláno – zájem / nezájem / IZOLACE, Nedovoláno) zatím aplikace negeneruje; potřebují údaje z Raynetu (kdo je v prohře, kde je příležitost).
 4. Ochranný user se jmenuje `KAJZARJ2` (tak ho píše robot); dřívější zápis `KAJZAR2` byl překlep a je opraven v nastavení i u uložených IČO. Login z výstupu robota se neimportuje ani nesleduje, je vždy stejný.
 5. Sloupec, který při importu jednou zůstal nepoužitý (např. LOGIN ve výstupu robota), se při dalších importech už neukazuje ani nezmiňuje. Vrátit ho jde v rozbalené tabulce sloupců.
+6. **Upřesnění procesu nad nákresem celé cesty IČO** (poznámky Thomase 30. 11. 2026; kde se liší od textu výše a od Změn z 20. 11. 2026, platí tento bod):
+   - Datum nahrání do robota se nesleduje. Při importu výstupu z robota Thomas zapíše, ke kterému dni se mu výstup vrátil, a od toho dne běží lhůta vlastnictví. Nepostaveno, dnes se počítá ode dne importu.
+   - `neni_v_siebelu`: že jsou IČO v Siebelu založená, označuje Thomas. Znovu na robota jdou jen ta, která sám vybere. Otevřené: v jakém stavu je IČO po založení, když na robota nejde.
+   - IČO s výsledkem NE se zatím jen evidují; co a kdy s nimi dál, se určí později.
+   - Leady v Raynetu: komu a kdy půjdou, zadává vždy Thomas (výběr IČO, konkrétní OZ nebo operátorka, náhled, potvrzení). Automatické rozdělování podle kraje a vytížení se nestaví. Co o tom zní jinak v modulu 7 a ve Změnách z 20. 11. 2026 bod 7, neplatí.
+   - Stav z Raynetu se obnovuje dvakrát denně, v 6:00 a v 15:00 (místo jednou denně).
+   - První kolo statusů neprodlužuje všechno: nezájem a neaktivní IČO se vrací hned, ostatní dostanou „Prodloužit o 30 dnů“. Otevřené: jaký status dostane neaktivní IČO, kterému nikdo nevolal, a která IČO Thomas myslí slovy „která se neuvolní“.
+   - Semafor s barvami a pole Držet / Pustit pro obchodníky v Raynetu se nestaví. Kontakt se zájmem obchodník převede na klienta a IČO si v Siebelu převede na svůj login sám; co klientem není, posuzuje Thomas jednotlivě.
+   - Ověření v Siebelu: vlastníka, datum navlastnění a platnost příležitosti zjišťuje agent Claude klikáním v Siebelu. Aplikace pro něj připraví seznam IČO a jeho výsledek naimportuje. Zdrojový soubor agenta dodá Thomas, bez něj se nezačíná.
+   - Fáze po dávce (login OZ, pravidla podle důvodu prohry, plovák, karanténa, návrat) je odložena.
