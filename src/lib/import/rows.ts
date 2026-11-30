@@ -19,7 +19,8 @@ export const IMPORT_FIELDS = [
 	'phone',
 	'robot_status',
 	'owned_from',
-	'operator'
+	'operator',
+	'robot_login'
 ] as const;
 export type ImportField = (typeof IMPORT_FIELDS)[number];
 
@@ -36,7 +37,8 @@ export const IMPORT_FIELD_LABELS: Record<ImportField, string> = {
 	phone: 'Telefon',
 	robot_status: 'Stav z robota',
 	owned_from: 'Vlastnictví od (datum)',
-	operator: 'Operátor'
+	operator: 'Operátor',
+	robot_login: 'Login, na kterém robot IČO drží'
 };
 
 /** Fields that several Excel columns may feed at once. */
@@ -74,6 +76,7 @@ export interface RawRow {
 	robot_status?: string;
 	owned_from?: string;
 	operator?: string;
+	robot_login?: string;
 	/** One entry per mapped phone column (a cell may hold several numbers). */
 	phones?: string[];
 }
@@ -94,6 +97,8 @@ export interface ParsedRow {
 	robot_outcome?: RobotOutcome;
 	/** Day the ownership started; the day of the import when absent. */
 	owned_from?: string;
+	/** Login the robot put the IČO on (column LOGIN of the robot's answer); the setting applies when absent. */
+	robot_login?: string;
 	/** Mobile operator of the first phone number of the row. */
 	operator?: 'VF' | 'TM' | 'O2' | 'jiny';
 	phones: string[];
@@ -356,7 +361,8 @@ const RAW_TEXT_KEYS = [
 	'ca_number',
 	'robot_status',
 	'owned_from',
-	'operator'
+	'operator',
+	'robot_login'
 ] as const;
 export const RAW_CELL_MAX = 500;
 export const RAW_PHONE_CELLS_MAX = 20;
@@ -480,6 +486,8 @@ export function validateRow(input: unknown, rules: ImportRules): RowResult {
 		if (hit) parsed.operator = hit;
 		else warn('operator_unknown', 'operator', raw.operator);
 	}
+
+	if (raw.robot_login) parsed.robot_login = raw.robot_login.slice(0, 50);
 
 	if (raw.owned_from) {
 		const date = parseImportDate(raw.owned_from);

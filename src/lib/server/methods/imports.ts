@@ -590,12 +590,14 @@ async function applyRobotStatus(
 	}
 	await ctx.db.run(
 		`with t as (
-			select r.ico, r.parsed->>'robot_outcome' as outcome, (r.parsed->>'owned_from')::date as owned_from
+			select r.ico, r.parsed->>'robot_outcome' as outcome, (r.parsed->>'owned_from')::date as owned_from,
+				-- The login from the robot's own answer wins over the one in the settings.
+				coalesce(nullif(r.parsed->>'robot_login', ''), $6) as login
 			from import_rows r
 			where r.import_id = $1 and r.row_no > $2 and r.row_no <= $3 and r.status in ('new', 'update')
 				and r.parsed ? 'robot_outcome'
 		), l as (
-			select c.ico, c.state as from_state, c.cohort_id, t.outcome, coalesce(t.owned_from, $4::date) as owned_from,
+			select c.ico, c.state as from_state, c.cohort_id, t.outcome, t.login, coalesce(t.owned_from, $4::date) as owned_from,
 				case when c.holder_login is null then c.holder_type else c.holder_type || ':' || c.holder_login end as from_holder,
 				case t.outcome when 'owned' then 'superuser' when 'missing_in_siebel' then 'neni_v_siebelu'
 					-- "NE": the robot did not take it. An IČO that was waiting at the robot goes back to the pool.
@@ -615,7 +617,7 @@ async function applyRobotStatus(
 			update companies c set
 				state = ok.to_state,
 				holder_type = case ok.outcome when 'owned' then 'superuser' when 'other_owner' then 'jiny_partner' else c.holder_type end,
-				holder_login = case ok.outcome when 'owned' then $6 when 'other_owner' then null else c.holder_login end,
+				holder_login = case ok.outcome when 'owned' then ok.login when 'other_owner' then null else c.holder_login end,
 				owned_from = case when ok.outcome = 'owned' then ok.owned_from else c.owned_from end,
 				ownership_ends_on = case when ok.outcome = 'owned'
 					then ok.owned_from + $7::int else c.ownership_ends_on end
@@ -623,7 +625,7 @@ async function applyRobotStatus(
 			where c.ico = ok.ico and (
 				c.state is distinct from ok.to_state
 				or (ok.outcome = 'other_owner' and c.holder_type is distinct from 'jiny_partner')
-				or (ok.outcome = 'owned' and (c.holder_type is distinct from 'superuser' or c.holder_login is distinct from $6)))
+				or (ok.outcome = 'owned' and (c.holder_type is distinct from 'superuser' or c.holder_login is distinct from ok.login)))
 			returning c.ico, c.state, c.holder_type, c.holder_login
 		)
 		insert into company_state_history

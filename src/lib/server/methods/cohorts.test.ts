@@ -66,8 +66,8 @@ describe('a batch sent to the robot', () => {
 		await expect(
 			call('imports.start', { filename: 'r.xlsx', declaredRows: 1, mapping: { ico: ['IČO'] }, purpose: 'robot_result', cohortId })
 		).rejects.toMatchObject({ code: 'robot_column_missing' });
-		await runImport({ mapping: { ico: ['IČO'], robot_status: ['Stav z robota'] }, purpose: 'robot_result', cohortId }, [
-			{ rowNo: 2, data: { ico: ico(1), robot_status: 'ANO' } },
+		await runImport({ mapping: { ico: ['ICO'], robot_status: ['RESULT'], robot_login: ['LOGIN'] }, purpose: 'robot_result', cohortId }, [
+			{ rowNo: 2, data: { ico: ico(1), robot_status: 'Ano', robot_login: 'TESTLOGIN2' } },
 			{ rowNo: 3, data: { ico: ico(2), robot_status: 'NE' } },
 			{ rowNo: 4, data: { ico: ico(3), robot_status: 'ANO - doplň do Siebelu' } }
 		]);
@@ -77,11 +77,19 @@ describe('a batch sent to the robot', () => {
 		expect(imports.map((i: any) => i.purpose)).toEqual(['cleaning', 'robot_result']);
 		const rows = await db.query<Record<string, any>>(`select ico, state, holder_type from companies where ico = any($1::char(8)[]) order by ico`, [[1, 2, 3, 4].map(ico)]);
 		expect(rows).toEqual([
-			{ ico: ico(1), state: 'superuser', holder_type: 'superuser' },
+			{ ico: ico(1), state: 'superuser', holder_type: 'superuser' }, // on the login the robot named: checked below
 			{ ico: ico(2), state: 'v_poolu', holder_type: 'jiny_partner' }, // not released: back from the robot
 			{ ico: ico(3), state: 'neni_v_siebelu', holder_type: 'neznamo' },
 			{ ico: ico(4), state: 'u_robota_ocisteni', holder_type: 'neznamo' } // no answer yet
 		]);
+	});
+
+	it('takes the login from the answer of the robot and knows the headers of its file', async () => {
+		const row = await db.one<{ holder_login: string }>('select holder_login from companies where ico = $1', [ico(1)]);
+		expect(row!.holder_login).toBe('TESTLOGIN2');
+		const config = await call('imports.config');
+		const { guessMapping } = await import('../../import/rows.ts');
+		expect(guessMapping(['ICO', 'LOGIN', 'RESULT'], config.aliases, {})).toEqual(['ico', 'robot_login', 'robot_status']);
 	});
 
 	it('can be filtered in the list of IČO by batch and by what the robot answered', async () => {
