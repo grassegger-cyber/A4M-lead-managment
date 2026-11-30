@@ -606,6 +606,8 @@
 			<p class="alert" role="alert">
 				Soubor má {formatNumber(dataRows)} řádků, nejvýše lze nahrát {formatNumber(config.maxRows)} (Nastavení → import).
 			</p>
+		{:else if uploadError}
+			<p class="alert" role="alert">{uploadError}</p>
 		{/if}
 		<Button onclick={startUpload} disabled={!!missingRequired.length || !dataRows || tooManyRows}>
 			Nahrát {formatNumber(dataRows)} {plural(dataRows, 'řádek', 'řádky', 'řádků')} ke kontrole
