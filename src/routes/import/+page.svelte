@@ -89,8 +89,15 @@
 	const missingRequired = $derived(fields.filter((f) => f.required && !usedFields.has(f.key)));
 	// The table of columns is shown only on request or when something has to be decided there.
 	let showMap = $state(false);
-	const namedColumns = $derived(headers.filter((h) => h.trim()).length);
-	const unusedHeaders = $derived(headers.filter((h, c) => h.trim() && !columnFields[c]));
+	// A column that was left unused in an earlier import (e.g. LOGIN in the robot's file) is not
+	// shown or mentioned again; it can be brought back from the opened table.
+	let showSkipped = $state(false);
+	const skipped = $derived(
+		headers.map((h, c) => !columnFields[c] && !!h.trim() && config?.remembered?.[headerKey(h)] === '-')
+	);
+	const skippedCount = $derived(skipped.filter(Boolean).length);
+	const namedColumns = $derived(headers.filter((h, c) => h.trim() && !skipped[c]).length);
+	const unusedHeaders = $derived(headers.filter((h, c) => h.trim() && !columnFields[c] && !skipped[c]));
 	const mapOpen = $derived(showMap || missingRequired.length > 0);
 	const mappedFields = $derived(fields.filter((f) => usedFields.has(f.key)));
 	const tooManyRows = $derived(!!config && dataRows > config.maxRows);
@@ -497,7 +504,7 @@
 			<h2>Sloupce souboru</h2>
 			<p class="text-muted lead">
 				{#if unusedHeaders.length === 0}
-					Všech {formatNumber(namedColumns)} sloupců aplikace poznala podle názvu.
+					Všechny sloupce ({formatNumber(namedColumns)}) aplikace poznala.
 				{:else}
 					Poznáno {formatNumber(namedColumns - unusedHeaders.length)} z {formatNumber(namedColumns)} sloupců. Nepoužijí se:
 					<strong>{unusedHeaders.join(', ')}</strong>.
@@ -509,6 +516,11 @@
 					<Button variant="secondary" onclick={() => (showMap = !showMap)}>
 						{mapOpen ? 'Skrýt přiřazení sloupců' : 'Upravit přiřazení sloupců'}
 					</Button>
+					{#if mapOpen && skippedCount > 0}
+						<Button variant="ghost" onclick={() => (showSkipped = !showSkipped)}>
+							{showSkipped ? 'Skrýt dříve vynechané sloupce' : `Ukázat i dříve vynechané sloupce (${skippedCount})`}
+						</Button>
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -525,6 +537,7 @@
 				</thead>
 				<tbody>
 					{#each headers as header, c (c)}
+						{#if !skipped[c] || showSkipped}
 						<tr class:unused={!columnFields[c]}>
 							<td class="num text-muted">{columnLetter(c)}</td>
 							<td class="strong">{header || '(bez záhlaví)'}</td>
@@ -540,6 +553,7 @@
 								/>
 							</td>
 						</tr>
+						{/if}
 					{/each}
 				</tbody>
 			</table>
