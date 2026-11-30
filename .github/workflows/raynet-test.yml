@@ -28,6 +28,13 @@ jobs:
           echo "delka nazvu instance: ${#RAYNET_INSTANCE} znaku"
           lower="${RAYNET_INSTANCE,,}"
           if [ "$lower" != "$RAYNET_INSTANCE" ]; then echo "POZOR: RAYNET_INSTANCE ma velka pismena, zkousim malymi"; RAYNET_INSTANCE="$lower"; fi
+          echo "delka klice: ${#RAYNET_API_KEY} znaku, delka e-mailu: ${#RAYNET_USERNAME} znaku"
+          case "$RAYNET_API_KEY" in crm-*) echo "klic zacina crm- (tvar API klice Raynetu)";; [Bb]earer*) echo "POZOR: klic zacina slovem Bearer";; *) echo "POZOR: klic nezacina crm-, nevypada jako API klic Raynetu";; esac
+          for name in RAYNET_API_KEY RAYNET_USERNAME; do
+            v="${!name}"; t="$(printf '%s' "$v" | tr -d '[:space:]')"
+            [ "$v" = "$t" ] || echo "POZOR: $name obsahuje mezeru nebo konec radku"
+          done
+          case "$RAYNET_USERNAME" in *@a4m.cz) echo "e-mail je na domene a4m.cz";; *) echo "POZOR: e-mail neni na domene a4m.cz";; esac
           probe() {
             code=$(curl -sS -m 30 -o body.json -D head.txt -w '%{http_code}' -u "$RAYNET_USERNAME:$RAYNET_API_KEY" \
               -H "X-Instance-Name: $RAYNET_INSTANCE" "https://app.raynet.cz/api/v2/$2" || echo "000")
@@ -38,6 +45,7 @@ jobs:
             rm -f body.json head.txt
           }
           probe "leady" "lead/?limit=1"
+          [ "$code" = "200" ] || { echo "Prihlaseni neproslo, dalsi dotazy vynechavam."; exit 1; }
           probe "leady podle ICO" "lead/?limit=1&regNumber=00000000"
           probe "firmy" "company/?limit=1"
           probe "uzivatele" "userAccount/"
