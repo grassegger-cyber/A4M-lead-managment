@@ -86,7 +86,10 @@
 	const fields = $derived(config?.fields ?? []);
 	const fieldOptions = $derived(fields.map((f) => ({ value: f.key, label: f.required ? `${f.label} (povinné)` : f.label })));
 	const usedFields = $derived(new Set(columnFields.filter(Boolean)));
-	const missingRequired = $derived(fields.filter((f) => f.required && !usedFields.has(f.key)));
+	// The answer of the robot is useless without its result column, so there it is required too.
+	const missingRequired = $derived(
+		fields.filter((f) => (f.required || (purpose === 'robot_result' && f.key === 'robot_status')) && !usedFields.has(f.key))
+	);
 	// The table of columns is shown only on request or when something has to be decided there.
 	let showMap = $state(false);
 	// A column that was left unused in an earlier import (e.g. LOGIN in the robot's file) is not
@@ -571,7 +574,7 @@
 				</thead>
 				<tbody>
 					{#each headers as header, c (c)}
-						{#if !skipped[c] || showSkipped}
+						{#if !skipped[c] || showSkipped || missingRequired.length}
 						<tr class:unused={!columnFields[c]}>
 							<td class="num text-muted">{columnLetter(c)}</td>
 							<td class="strong">{header || '(bez záhlaví)'}</td>
