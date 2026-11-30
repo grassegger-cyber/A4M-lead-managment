@@ -144,17 +144,27 @@
 		}
 	}
 
-	async function chooseFile(file: File | null | undefined) {
-		if (!file || !config) return;
+	/**
+	 * One file is taken as it is. Several files (the robot returns one batch in parts) must have the
+	 * same header in the first row; their rows are put under each other and go on as one import.
+	 */
+	async function chooseFiles(list: FileList | File[] | null | undefined) {
+		const files = Array.from(list ?? []);
+		if (!files.length || !config) return;
 		fileError = null;
-		if (!/\.xlsx$/i.test(file.name)) {
+		if (files.some((f) => !/\.xlsx$/i.test(f.name))) {
 			fileError = 'Vyberte soubor ve formátu .xlsx. Starší formát .xls nebo .csv nejdřív v Excelu uložte jako .xlsx.';
 			return;
 		}
 		reading = true;
-		fileName = file.name;
 		try {
-			sheets = await readWorkbook(file);
+			if (files.length === 1) {
+				fileName = files[0].name;
+				sheets = await readWorkbook(files[0]);
+			} else {
+				sheets = [await mergeFiles(files)];
+				fileName = `${files.length} ${plural(files.length, 'soubor', 'soubory', 'souborů')}: ${files.map((f) => f.name).join(', ')}`;
+			}
 			sheetNames = sheets.map((s) => s.name);
 			// Start on the sheet with the most rows.
 			let best = 0;
@@ -168,10 +178,33 @@
 		} catch (e) {
 			fileError = e instanceof Error ? e.message : 'Soubor se nepodařilo přečíst.';
 			sheets = [];
+			fileName = '';
 		} finally {
 			reading = false;
 			if (fileInput) fileInput.value = '';
 		}
+	}
+
+	/** The largest sheet of every file under one header. */
+	async function mergeFiles(files: File[]): Promise<SheetData> {
+		const key = (row: string[] | undefined) => {
+			const cells = (row ?? []).map((h) => headerKey(h ?? ''));
+			while (cells.length && !cells[cells.length - 1]) cells.pop();
+			return cells.join('|');
+		};
+		let merged: string[][] = [];
+		for (const file of files) {
+			const all = await readWorkbook(file);
+			const sheet = all.reduce<SheetData | null>((a, b) => (!a || b.rows.length > a.rows.length ? b : a), null);
+			if (!sheet || !sheet.rows.length) throw new Error(`Soubor „${file.name}“ je prázdný.`);
+			if (!merged.length) merged = [...sheet.rows];
+			else if (key(sheet.rows[0]) !== key(merged[0])) {
+				throw new Error(
+					`Soubor „${file.name}“ má v prvním řádku jiné sloupce než „${files[0].name}“. Najednou lze nahrát jen soubory se stejným záhlavím.`
+				);
+			} else for (let i = 1; i < sheet.rows.length; i++) merged.push(sheet.rows[i]);
+		}
+		return { name: 'Sloučené soubory', rows: merged };
 	}
 
 	/** Reads headers, guesses the mapping (when asked) and counts the rows of the chosen sheet. */
@@ -441,7 +474,7 @@
 		ondrop={(e) => {
 			e.preventDefault();
 			dragging = false;
-			void chooseFile(e.dataTransfer?.files?.[0]);
+			void chooseFiles(e.dataTransfer?.files);
 		}}
 	>
 		<span class="drop-icon"><FileSpreadsheet size={28} /></span>
@@ -461,10 +494,11 @@
 			accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 			class="visually-hidden"
 			id="import-file"
-			onchange={(e) => void chooseFile(e.currentTarget.files?.[0])}
+			multiple
+			onchange={(e) => void chooseFiles(e.currentTarget.files)}
 		/>
 		<Button onclick={() => fileInput?.click()} loading={reading} disabled={!config}>
-			{reading ? 'Čtu soubor…' : 'Vybrat soubor'}
+			{reading ? 'Čtu soubor…' : 'Vybrat soubor nebo víc souborů'}
 		</Button>
 		{#if fileError}<p class="alert file-error" role="alert">{fileError}</p>{/if}
 	</div>
