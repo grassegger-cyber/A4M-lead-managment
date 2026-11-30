@@ -9,6 +9,8 @@ const config = {
 		outDir: '.svelte-kit.nosync',
 		// A static application: every address is served by the same page and the router runs in the browser.
 		adapter: adapter({ pages: 'build.nosync', assets: 'build.nosync', fallback: 'index.html' }),
+		// An open tab asks once a minute whether a newer version was deployed (see +layout.svelte).
+		version: { pollInterval: 60_000 },
 		// Content Security Policy written into the page itself: scripts only from the application,
 		// connections only to the application's own Supabase project.
 		csp: {

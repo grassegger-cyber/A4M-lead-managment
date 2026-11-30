@@ -12,11 +12,18 @@
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Toast from '$lib/components/Toast.svelte';
 	import { toast } from '$lib/components/toasts.svelte';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { updated } from '$app/state';
 	import { call } from '$lib/api';
 	import { auth } from '$lib/auth.svelte';
 
 	let { children }: { children: Snippet } = $props();
+
+	// After a deploy the open tab still runs the old code. The next click on a link loads the page
+	// anew, so a fix reaches the user without a manual reload.
+	beforeNavigate(({ willUnload, to }) => {
+		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
+	});
 
 	const nav = [
 		{ href: '/', label: 'Přehled', icon: LayoutDashboard },
