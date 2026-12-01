@@ -93,6 +93,7 @@ export function createHandler(deps: HandlerDeps): (request: Request) => Promise<
 		if (contentType !== 'application/json') return fail('Požadavek musí být ve formátu JSON.', 'unsupported_media_type', 415);
 
 		let name = '';
+		let authorized = false;
 		try {
 			const authorization = request.headers.get('authorization') ?? '';
 			const token = /^Bearer\s+(.+)$/i.exec(authorization)?.[1]?.trim() ?? '';
@@ -124,6 +125,7 @@ export function createHandler(deps: HandlerDeps): (request: Request) => Promise<
 				ip: clientIp(request),
 				userAgent: request.headers.get('user-agent')?.slice(0, 300) ?? null
 			};
+			authorized = true;
 			const result = await method(ctx, body.args ?? {});
 			return json({ ok: true, data: result ?? null }, 200, cors);
 		} catch (e) {
@@ -134,7 +136,10 @@ export function createHandler(deps: HandlerDeps): (request: Request) => Promise<
 			}
 			// Log the method and the error text only, never the request body.
 			console.error(`[api] ${name || '(before method)'} failed:`, e instanceof Error ? e.message : e);
-			return fail('Neočekávaná chyba serveru.', 'internal', 500);
+			// A signed-in user of the application sees the technical reason too (it is not logged twice
+			// and never shown to anyone who did not pass the login).
+			const detail = authorized && e instanceof Error ? e.message.slice(0, 300) : undefined;
+			return json({ ok: false, error: 'Neočekávaná chyba serveru.', code: 'internal', ...(detail ? { detail } : {}) }, 500, cors);
 		}
 	};
 }

@@ -50,7 +50,7 @@ export async function call<T = unknown>(method: string, args?: unknown, options:
 		if (e instanceof ApiError && LOGIN_CODES.has(e.code)) toLogin();
 		throw e;
 	}
-	let body: { ok?: boolean; data?: unknown; error?: string; code?: string; message?: string } | null = null;
+	let body: { ok?: boolean; data?: unknown; error?: string; code?: string; message?: string; detail?: string } | null = null;
 	try {
 		body = await response.json();
 	} catch {
@@ -60,7 +60,14 @@ export async function call<T = unknown>(method: string, args?: unknown, options:
 	// The gateway in front of the function answers an expired token itself, in its own format.
 	const code = body?.code ?? (response.status === 401 ? 'unauthenticated' : 'internal');
 	const message =
-		typeof body?.error === 'string' ? body.error : response.status === 401 ? 'Přihlášení vypršelo.' : 'Neočekávaná chyba serveru.';
+		typeof body?.error === 'string'
+			? body.detail
+				? `${body.error} Technický důvod: ${body.detail}`
+				: body.error
+			: response.status === 401
+				? 'Přihlášení vypršelo.'
+				: // No answer of the application itself: the platform cut the request (time or memory limit).
+					`Server požadavek nedokončil (HTTP ${response.status}). Zkuste to znovu.`;
 	if (LOGIN_CODES.has(code)) toLogin();
 	throw new ApiError(message, code, response.status);
 }
