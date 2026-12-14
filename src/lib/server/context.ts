@@ -8,6 +8,21 @@ export interface Actor {
 	name: string;
 }
 
+/** Outside services a method may call (ARES, CheckMobi): the fetch to use and secrets by name. */
+export interface Services {
+	fetch: typeof fetch;
+	/** A secret of the server (e.g. CHECKMOBI_API_KEY); undefined when it is not set. */
+	secret(name: string): string | undefined;
+	/** Waits between calls to an outside service; tests pass a no-op. */
+	sleep(ms: number): Promise<void>;
+}
+
+export const DEFAULT_SERVICES: Services = {
+	fetch: (...args) => fetch(...args),
+	secret: () => undefined,
+	sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+};
+
 export interface Ctx {
 	/** Database handle, or the transaction handle inside inTransaction(). */
 	db: Queryable;
@@ -18,6 +33,8 @@ export interface Ctx {
 	user?: { id: string; email: string };
 	ip: string | null;
 	userAgent: string | null;
+	/** Outside services; absent means DEFAULT_SERVICES (no secrets). */
+	services?: Services;
 }
 
 export type Method = (ctx: Ctx, args: any) => Promise<unknown> | unknown;

@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
-	 * Detail of one IČO: ownership, return and quarantine, subject, phones, state history and the
-	 * sales reps it went through, with the manual change of state and the override of dates.
+	 * Detail of one IČO: state and protection, batches it went through, subject (ARES), phones with
+	 * the contact person, state history and changes of data. Manual state with a note, ARES and
+	 * operator check of this one IČO, contact name and function at each number.
 	 * Used as a page (/ico/[ico]) and as the panel next to the list (embedded).
 	 */
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
@@ -11,18 +12,21 @@
 	import {
 		CHANNEL_LABELS,
 		HISTORY_SOURCE_LABELS,
+		FINAL_STATUS_LABELS,
 		HOLDER_LABELS,
 		holderDetail,
-		HOLDER_TYPES,
+		MANUAL_STATES,
 		OPERATOR_LABELS,
+		ROBOT_OUTCOME_LABELS,
 		SUBJECT_TYPE_LABELS,
 		stateLabel
 	} from '$lib/states';
-	import type { Channel, CompanyState, HistorySource, HolderType, Operator, SubjectType } from '$lib/states';
+	import type { Channel, CompanyState, FinalStatus, HistorySource, HolderType, Operator, SubjectType } from '$lib/states';
 	import { formatDate, formatDateTime, formatNumber, formatPhone } from '$lib/format';
 	import Age from '$lib/components/Age.svelte';
 	import { reasonLabel } from '$lib/reason-labels';
 	import Button from '$lib/components/Button.svelte';
+	import Confirm from '$lib/components/Confirm.svelte';
 	import Dialog from '$lib/components/Dialog.svelte';
 	import Field from '$lib/components/Field.svelte';
 	import Select from '$lib/components/Select.svelte';
@@ -31,6 +35,7 @@
 	import { toast } from '$lib/components/toasts.svelte';
 	import DateInput from './DateInput.svelte';
 	import { splitHolder } from './filters';
+	import { PHASE_LABELS } from '../davky/labels';
 
 	interface Company {
 		ico: string;
@@ -44,6 +49,7 @@
 		dissolved_on: string | null;
 		ico_valid: boolean | null;
 		ico_verified_at: string | null;
+		ares_note: string | null;
 		state_verified_at: string | null;
 		state: CompanyState;
 		holder_type: HolderType;
@@ -81,6 +87,21 @@
 		number_type: string | null;
 		source: string | null;
 		created_at?: string | null;
+		operator_name: string | null;
+		contact_name: string | null;
+		contact_role: string | null;
+	}
+	interface BatchRow {
+		id: number;
+		name: string;
+		status: string;
+		sent_on: string | null;
+		result_on: string | null;
+		robot_outcome: string | null;
+		removed_on: string | null;
+		removed_note: string | null;
+		planned_status: FinalStatus | null;
+		status_sent_on: string | null;
 	}
 	interface ChangeRow {
 		id: number;
@@ -105,7 +126,11 @@
 		phone: 'Hlavní telefon',
 		phone_added: 'Přidán telefon',
 		operator: 'Operátor',
-		owned_from: 'Vlastnictví od'
+		owned_from: 'Vlastnictví od',
+		contact_name: 'Kontaktní osoba',
+		contact_role: 'Funkce',
+		ico_valid: 'Platnost IČO',
+		ares_note: 'Poznámka z ARES'
 	};
 	const OPERATOR_NAMES: Record<string, string> = { VF: 'Vodafone', TM: 'T-Mobile', O2: 'O2', jiny: 'Jiný' };
 	function changeValue(change: ChangeRow, value: string | null): string {
@@ -119,6 +144,8 @@
 		const who = change.actor_name ? ` · ${change.actor_name}` : '';
 		if (change.source === 'import') return `Import č. ${change.source_ref ?? '?'}${who}`;
 		if (change.source === 'checkmobi') return `Ověření operátora${who}`;
+		if (change.source === 'ares') return `ARES${who}`;
+		if (change.source === 'manual') return `Ručně${who}`;
 		return `${change.source}${who}`;
 	}
 
@@ -171,6 +198,7 @@
 		assignments: Assignment[];
 		transitions: TransitionOption[];
 		overrides: Override[];
+		batches?: BatchRow[];
 	}
 	interface Options {
 		reps: { id: number; name: string; siebel_login: string | null; active: boolean }[];
@@ -211,57 +239,38 @@
 	let detail = $state<Detail | null>(null);
 	let error = $state<string | null>(null);
 	let loading = $state(true);
-	let options = $state<Options | null>(null);
 
-	// Change of state
+	// Manual change of state
 	let stateOpen = $state(false);
 	let toState = $state('');
 	let reason = $state('');
-	let repId = $state('');
-	let holderType = $state('');
-	let holderLogin = $state('');
 	let stateBusy = $state(false);
 	let stateError = $state<string | null>(null);
 
-	// Override of dates
-	let datesOpen = $state(false);
-	let overrideReturn = $state(false);
-	let overrideQuarantine = $state(false);
-	let newReturnOn = $state('');
-	let newQuarantineUntil = $state('');
-	let returnInvalid = $state(false);
-	let quarantineInvalid = $state(false);
-	let datesNote = $state('');
-	let datesBusy = $state(false);
-	let datesError = $state<string | null>(null);
+	// Contact at a number, new number
+	let phoneOpen = $state(false);
+	let phoneEdit = $state<Phone | null>(null);
+	let newPhone = $state('');
+	let contactName = $state('');
+	let contactRole = $state('');
+	let makePrimary = $state(false);
+	let phoneBusy = $state(false);
+	let phoneError = $state<string | null>(null);
+
+	// ARES and operator of this one IČO
+	let aresBusy = $state(false);
+	let operatorOpen = $state(false);
+	let operatorBusy = $state(false);
 
 	const company = $derived(detail?.company ?? null);
-	const target = $derived(detail?.transitions.find((t) => t.to_state === toState) ?? null);
-	/** Holder the chosen target state brings with it; null leaves the holder to the user. */
-	const requiredHolder = $derived<HolderType | null>(
-		toState && toState !== 'login_oz' ? (options?.holderByState?.[toState as CompanyState] ?? null) : null
+	const manualOptions = $derived(
+		MANUAL_STATES.filter((s) => s !== company?.state).map((value) => ({ value, label: stateLabel(value) }))
 	);
-	const transitionOptions = $derived(
-		(detail?.transitions ?? []).map((t) => ({ value: t.to_state, label: `${stateLabel(t.to_state)} · ${t.label_cs}` }))
-	);
-	const repOptions = $derived(
-		(options?.reps ?? [])
-			.filter((r) => r.active)
-			.map((r) => ({ value: String(r.id), label: r.siebel_login ? `${r.name} · ${r.siebel_login}` : r.name }))
-	);
-	const poolOptions = $derived((options?.pools.free ?? []).map((pool) => ({ value: pool, label: pool })));
-	const holderOptions = HOLDER_TYPES.filter((type) => type !== 'login_oz').map((value) => ({ value, label: HOLDER_LABELS[value] }));
+	const mobileCount = $derived((detail?.phones ?? []).filter((p) => /^\+420[67]\d{8}$/.test(p.phone)).length);
+	const BATCH_OUTCOME: Record<string, string> = { ...ROBOT_OUTCOME_LABELS };
 
 	$effect(() => {
 		load(ico);
-	});
-
-	$effect(() => {
-		call<Options>('companies.filterOptions')
-			.then((o) => (options = o))
-			.catch(() => {
-				// The dialogs explain what is missing when the options did not load.
-			});
 	});
 
 	async function load(which: string, quiet = false) {
@@ -283,6 +292,11 @@
 		}
 	}
 
+	/** Return and quarantine belong to the earlier process: shown only where something is set. */
+	function hasReturnData(c: Company, overrides: Override[]): boolean {
+		return !!(c.return_on || c.quarantine_until || c.never_return || overrides.length);
+	}
+
 	function holderText(text: string | null): string {
 		const holder = splitHolder(text);
 		if (!holder) return '—';
@@ -302,7 +316,7 @@
 			HISTORY_SOURCE_LABELS[item.source] ?? item.source,
 			why,
 			item.actor_name,
-			item.cohort_code ? `dávka ${item.cohort_code}` : null
+			item.cohort_code ? `várka ${item.cohort_code}` : null
 		].filter((part): part is string => !!part);
 		return [...new Set(parts)].join(' · ');
 	}
@@ -310,42 +324,17 @@
 	function openState() {
 		toState = '';
 		reason = '';
-		repId = '';
-		holderType = '';
-		holderLogin = '';
 		stateError = null;
 		stateOpen = true;
 	}
 
-	function onTargetChange() {
-		// The holder fields depend on the target state: start them empty for the new choice.
-		holderType = '';
-		holderLogin = '';
-		repId = '';
-		stateError = null;
-	}
-
 	async function submitState() {
 		if (!company) return;
-		if (!toState) return void (stateError = 'Vyberte cílový stav.');
-		if (toState === 'login_oz' && !repId) return void (stateError = 'Vyberte obchodníka, na jehož login IČO přechází.');
-		if (requiredHolder === 'pool' && !holderLogin) return void (stateError = 'Vyberte pool, do kterého IČO přechází.');
-		if (target?.note_required && !reason.trim()) {
-			return void (stateError = 'U tohoto přechodu je důvod povinný (nastavení přechodů stavů).');
-		}
+		if (!toState) return void (stateError = 'Vyberte nový stav.');
 		stateError = null;
 		stateBusy = true;
-		const holder = toState === 'login_oz' ? '' : (requiredHolder ?? holderType);
 		try {
-			await call('companies.transition', {
-				ico: company.ico,
-				toState,
-				reason: reason.trim(),
-				expectedFromState: company.state,
-				salesRepId: toState === 'login_oz' ? Number(repId) : undefined,
-				holderType: holder || undefined,
-				holderLogin: holder && holderLogin.trim() ? holderLogin.trim() : undefined
-			});
+			await call('company.setState', { ico: company.ico, toState, note: reason.trim(), expectedFromState: company.state });
 			toast.success(`Stav změněn: ${stateLabel(company.state)} → ${stateLabel(toState)}`);
 			stateOpen = false;
 			await load(company.ico, true);
@@ -357,67 +346,109 @@
 		}
 	}
 
-	function openDates() {
-		overrideReturn = false;
-		overrideQuarantine = false;
-		newReturnOn = company?.return_on ?? '';
-		newQuarantineUntil = company?.quarantine_until ?? '';
-		returnInvalid = false;
-		quarantineInvalid = false;
-		datesNote = '';
-		datesError = null;
-		datesOpen = true;
+	function openPhone(phone: Phone | null) {
+		phoneEdit = phone;
+		newPhone = '';
+		contactName = phone?.contact_name ?? '';
+		contactRole = phone?.contact_role ?? '';
+		makePrimary = false;
+		phoneError = null;
+		phoneOpen = true;
 	}
 
-	async function submitDates() {
+	async function submitPhone() {
 		if (!company) return;
-		if (!overrideReturn && !overrideQuarantine) return void (datesError = 'Zaškrtněte, které datum chcete přepsat.');
-		if ((overrideReturn && returnInvalid) || (overrideQuarantine && quarantineInvalid)) {
-			return void (datesError = 'Opravte datum (DD. MM. RRRR).');
-		}
-		if (!datesNote.trim()) return void (datesError = 'Přepsání data vyžaduje poznámku.');
-		datesError = null;
-		datesBusy = true;
+		phoneBusy = true;
+		phoneError = null;
 		try {
-			await call('companies.overrideDates', {
-				ico: company.ico,
-				note: datesNote.trim(),
-				returnOn: overrideReturn ? newReturnOn || null : undefined,
-				quarantineUntil: overrideQuarantine ? newQuarantineUntil || null : undefined
-			});
-			toast.success('Datum přepsáno a zapsáno do auditu.');
-			datesOpen = false;
+			if (phoneEdit) {
+				await call('company.savePhone', { id: phoneEdit.id, contactName, contactRole, primary: makePrimary || undefined });
+			} else {
+				if (!newPhone.trim()) throw new Error('Zadejte telefonní číslo.');
+				await call('company.addPhone', { ico: company.ico, phone: newPhone, contactName, contactRole });
+			}
+			toast.success(phoneEdit ? 'Kontakt uložen.' : 'Číslo přidáno.');
+			phoneOpen = false;
 			await load(company.ico, true);
 			onchanged?.();
 		} catch (e) {
-			datesError = e instanceof Error ? e.message : 'Datum se nepodařilo přepsat.';
+			phoneError = e instanceof Error ? e.message : 'Uložení se nepodařilo.';
 		} finally {
-			datesBusy = false;
+			phoneBusy = false;
+		}
+	}
+
+	async function checkAres() {
+		if (!company) return;
+		aresBusy = true;
+		try {
+			const r = await call<{ active: number; inactive: number; notFound: number }>('company.checkAres', { ico: company.ico });
+			toast.success(r.active ? 'ARES: subjekt je aktivní, údaje doplněny.' : r.notFound ? 'ARES: IČO nebylo nalezeno.' : 'ARES: subjekt není aktivní.');
+			await load(company.ico, true);
+			onchanged?.();
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Ověření v ARES se nepodařilo.');
+		} finally {
+			aresBusy = false;
+		}
+	}
+
+	async function checkOperator() {
+		if (!company) return;
+		operatorBusy = true;
+		try {
+			const r = await call<{ checked: number; failed: number; vodafone: number; error: string | null }>('company.checkOperator', { ico: company.ico });
+			if (r.failed && !r.checked) toast.error(`Operátora se nepodařilo zjistit: ${r.error ?? 'chyba CheckMobi'}`);
+			else toast.success(`Operátor ověřen u ${formatNumber(r.checked)} čísel${r.vodafone ? `, Vodafone ${formatNumber(r.vodafone)}` : ''}.`);
+			await load(company.ico, true);
+			onchanged?.();
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Ověření operátora se nepodařilo.');
+		} finally {
+			operatorBusy = false;
 		}
 	}
 </script>
 
 {#snippet ownership(c: Company)}
-	<h3>Vlastnictví</h3>
+	<h3>Stav a ochrana</h3>
 	<dl class="facts">
 		<div><dt>Stav</dt><dd><StateDot state={c.state} /><Age label="Stav ověřen" date={c.state_verified_at} /></dd></div>
-		<div><dt>Stav ověřen</dt><dd class="num" class:none={!c.state_verified_at}>{c.state_verified_at ? formatDate(c.state_verified_at) : 'neověřeno'}</dd></div>
+		<div><dt>Stav změněn</dt><dd class="num" class:none={!c.state_verified_at}>{c.state_verified_at ? formatDate(c.state_verified_at) : '—'}</dd></div>
 		<div>
 			<dt>Držitel</dt>
 			<dd>{HOLDER_LABELS[c.holder_type] ?? c.holder_type}{#if holderDetail(c.holder_type, c.holder_login)}<span class="text-muted">&nbsp;· {holderDetail(c.holder_type, c.holder_login)}</span>{/if}</dd>
 		</div>
-		<div>
-			<dt>Přiřazený OZ</dt>
-			<dd>
-				{#if c.sales_rep_name}{c.sales_rep_name}{:else}<span class="none">—</span>{/if}{#if c.sales_rep_login}<span class="text-muted">&nbsp;· {c.sales_rep_login}</span>{/if}
-			</dd>
-		</div>
-		<div><dt>Dávka</dt><dd class:none={!c.cohort_code}>{c.cohort_code ?? '—'}</dd></div>
-		<div><dt>Vlastnictví od</dt><dd class="num" class:none={!c.owned_from}>{formatDate(c.owned_from)}</dd></div>
-		<div><dt>Konec vlastnictví</dt><dd class="num" class:none={!c.ownership_ends_on}>{formatDate(c.ownership_ends_on)}</dd></div>
-		<div><dt>Kanál</dt><dd class:none={!c.channel}>{c.channel ? CHANNEL_LABELS[c.channel] : '—'}</dd></div>
-		<div><dt>Počet kol</dt><dd class="num">{formatNumber(c.rounds_count)}</dd></div>
+		<div><dt>Poslední várka</dt><dd class:none={!c.cohort_code}>{c.cohort_code ?? '—'}</dd></div>
+		{#if c.state === 'superuser'}
+			<div><dt>Na ochraně od</dt><dd class="num" class:none={!c.owned_from}>{formatDate(c.owned_from)}</dd></div>
+			<div><dt>Konec ochrany</dt><dd class="num" class:none={!c.ownership_ends_on}>{formatDate(c.ownership_ends_on)}</dd></div>
+		{/if}
+		{#if c.sales_rep_name}
+			<div>
+				<dt>Obchodník</dt>
+				<dd>{c.sales_rep_name}{#if c.sales_rep_login}<span class="text-muted">&nbsp;· {c.sales_rep_login}</span>{/if}</dd>
+			</div>
+		{/if}
 	</dl>
+{/snippet}
+
+{#snippet batchesList(batches: BatchRow[])}
+	<h3>Várky <span class="count">{batches.length}</span></h3>
+	{#if batches.length}
+		<ul class="items batches">
+			{#each batches as b (b.id)}
+				<li>
+					<p><a href="/davky/{b.id}"><strong>{b.name}</strong></a><span class="text-muted">&nbsp;· {b.status === 'draft' ? PHASE_LABELS.draft : b.sent_on ? `odesláno ${formatDate(b.sent_on)}` : ''}</span></p>
+					<p class="text-muted">
+						Robot: {b.robot_outcome ? (BATCH_OUTCOME[b.robot_outcome] ?? b.robot_outcome) : b.status === 'draft' ? '—' : 'zatím bez odpovědi'}{#if b.result_on}&nbsp;({formatDate(b.result_on)}){/if}{#if b.removed_on}&nbsp;· odebráno z ochrany {formatDate(b.removed_on)}{#if b.removed_note}&nbsp;({b.removed_note}){/if}{/if}{#if b.planned_status}&nbsp;· status {FINAL_STATUS_LABELS[b.planned_status]}{#if b.status_sent_on}&nbsp;odeslán {formatDate(b.status_sent_on)}{/if}{/if}
+					</p>
+				</li>
+			{/each}
+		</ul>
+	{:else}
+		<p class="text-muted">IČO zatím nebylo v žádné várce.</p>
+	{/if}
 {/snippet}
 
 {#snippet returns(c: Company, overrides: Override[])}
@@ -443,7 +474,7 @@
 				{#if c.quarantine_override_note}<p class="note">{c.quarantine_override_note}</p>{/if}
 			</dd>
 		</div>
-		<div><dt>Trvalé vyřazení</dt><dd>{c.never_return ? 'Ano, IČO se do dávek nevrací' : 'Ne'}</dd></div>
+		<div><dt>Trvalé vyřazení</dt><dd>{c.never_return ? 'Ano, IČO se do várek nevrací' : 'Ne'}</dd></div>
 	</dl>
 	{#if overrides.length}
 		<h4>Ruční přepsání</h4>
@@ -485,12 +516,13 @@
 				{c.ico_valid === null ? 'Neověřeno' : c.ico_valid ? 'Platné' : 'Neplatné'}{#if c.ico_verified_at}<span class="text-muted"
 						>&nbsp;· ověřeno <span class="num">{formatDate(c.ico_verified_at)}</span></span
 					>{/if}<Age label="IČO ověřeno v ARES" date={c.ico_verified_at} />
+				{#if c.ares_note}<p class="note">{c.ares_note}</p>{/if}
 			</dd>
 		</div>
 		<div><dt>Kraj</dt><dd class:none={!c.region_name}>{c.region_name ?? '—'}</dd></div>
 		<div><dt>Okres</dt><dd class:none={!c.district_name}>{c.district_name ?? '—'}</dd></div>
 		<div><dt>Právní forma</dt><dd class:none={!c.legal_form_code}>{c.legal_form_code ?? '—'}</dd></div>
-		<div><dt>CZ-NACE</dt><dd class:none={!c.nace_codes?.length}>{c.nace_codes?.length ? c.nace_codes.join(', ') : '—'}</dd></div>
+		<div class="wide"><dt>Obor (CZ-NACE)</dt><dd class:none={!c.nace_codes?.length}>{c.nace_codes?.length ? c.nace_codes.join(', ') : '—'}</dd></div>
 		<div><dt>Založeno</dt><dd class="num" class:none={!c.founded_on}>{formatDate(c.founded_on)}</dd></div>
 		{#if c.dissolved_on}
 			<div><dt>Zánik</dt><dd class="num">{formatDate(c.dissolved_on)}</dd></div>
@@ -514,9 +546,21 @@
 			<div><dt>Číslo CA</dt><dd class="num">{c.ca_number}</dd></div>
 		{/if}
 	</dl>
+	<div class="section-actions">
+		<Button variant="secondary" size="sm" onclick={checkAres} loading={aresBusy}>Ověřit v ARES</Button>
+	</div>
 {/snippet}
 
 <!-- Phones as a list for the narrow inspector, as a table on the page -->
+{#snippet phoneActions()}
+	<div class="section-actions">
+		<Button variant="secondary" size="sm" onclick={() => openPhone(null)}>Přidat číslo</Button>
+		{#if mobileCount}
+			<Button variant="secondary" size="sm" onclick={() => (operatorOpen = true)} loading={operatorBusy}>Ověřit operátora</Button>
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet phonesList(phones: Phone[])}
 	<h3>Telefony <span class="count">{phones.length}</span></h3>
 	{#if phones.length}
@@ -528,14 +572,17 @@
 							<dt class="visually-hidden">Číslo</dt>
 							<dd><span class="num">{formatPhone(phone.phone)}</span>{#if phone.is_primary}<span class="tag">Hlavní</span>{/if}{#if phone.operator_verified_at}<Age label="Telefon ověřen (operátor)" date={phone.operator_verified_at} />{:else}<Age label="Telefon přidán" date={phone.created_at} />{/if}</dd>
 						</div>
+						<div class="wide">
+							<dt>Kontakt</dt>
+							<dd>
+								{#if phone.contact_name || phone.contact_role}{phone.contact_name ?? ''}{#if phone.contact_role}<span class="text-muted">&nbsp;· {phone.contact_role}</span>{/if}{:else}<span class="none">—</span>{/if}
+								<button type="button" class="link" onclick={() => openPhone(phone)}>Upravit</button>
+							</dd>
+						</div>
 						<div><dt>Operátor</dt><dd>{phone.operator ? OPERATOR_LABELS[phone.operator] : 'Neověřeno'}</dd></div>
 						<div>
 							<dt>Operátor ověřen</dt>
 							<dd class="num" class:none={!phone.operator_verified_at}>{phone.operator_verified_at ? formatDate(phone.operator_verified_at) : 'neověřeno'}</dd>
-						</div>
-						<div>
-							<dt>Číslo přidáno</dt>
-							<dd class="num" class:none={!phone.created_at}>{formatDate(phone.created_at)}</dd>
 						</div>
 						<div>
 							<dt>Zdroj</dt>
@@ -548,6 +595,7 @@
 	{:else}
 		<p class="text-muted">U tohoto IČO není žádný telefon.</p>
 	{/if}
+	{@render phoneActions()}
 {/snippet}
 
 {#snippet phonesTable(phones: Phone[])}
@@ -556,15 +604,19 @@
 		<div class="scroll">
 			<table>
 				<thead>
-					<tr><th scope="col">Číslo</th><th scope="col">Operátor</th><th scope="col">Ověřeno</th><th scope="col">Zdroj</th></tr>
+					<tr><th scope="col">Číslo</th><th scope="col">Kontakt</th><th scope="col">Operátor</th><th scope="col">Ověřeno</th><th scope="col">Zdroj</th><th scope="col"><span class="visually-hidden">Akce</span></th></tr>
 				</thead>
 				<tbody>
 					{#each phones as phone (phone.id)}
 						<tr>
 							<td class="num">{formatPhone(phone.phone)}{#if phone.is_primary}<span class="tag primary">Hlavní</span>{/if}</td>
+							<td class:none={!phone.contact_name && !phone.contact_role}>
+								{#if phone.contact_name || phone.contact_role}{phone.contact_name ?? ''}{#if phone.contact_role}<span class="text-muted">&nbsp;· {phone.contact_role}</span>{/if}{:else}—{/if}
+							</td>
 							<td>{phone.operator ? OPERATOR_LABELS[phone.operator] : 'Neověřeno'}</td>
 							<td class="num" class:none={!phone.operator_verified_at}>{formatDate(phone.operator_verified_at)}</td>
 							<td class:none={!phone.source}>{phone.source ? (PHONE_SOURCE_LABELS[phone.source] ?? phone.source) : '—'}</td>
+							<td><button type="button" class="link" onclick={() => openPhone(phone)}>Upravit</button></td>
 						</tr>
 					{/each}
 				</tbody>
@@ -573,6 +625,7 @@
 	{:else}
 		<p class="pad text-muted">U tohoto IČO není žádný telefon.</p>
 	{/if}
+	<div class="pad">{@render phoneActions()}</div>
 {/snippet}
 
 {#snippet historyList(history: HistoryRow[])}
@@ -654,7 +707,7 @@
 							<dt>Způsob přidělení</dt>
 							<dd class:none={!a.source}>{a.source ? (ASSIGNMENT_SOURCE_LABELS[a.source] ?? a.source) : '—'}</dd>
 						</div>
-						<div><dt>Dávka</dt><dd class:none={!a.cohort_code}>{a.cohort_code ?? '—'}</dd></div>
+						<div><dt>Várka</dt><dd class:none={!a.cohort_code}>{a.cohort_code ?? '—'}</dd></div>
 						<div>
 							<dt>Důvod ukončení</dt>
 							<dd class:none={!a.end_reason}>
@@ -685,7 +738,7 @@
 						<th scope="col">Kanál</th>
 						<th scope="col">Způsob přidělení</th>
 						<th scope="col" class="right">Kolo</th>
-						<th scope="col">Dávka</th>
+						<th scope="col">Várka</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -712,9 +765,8 @@
 	{/if}
 {/snippet}
 
-{#snippet actionButtons(d: Detail)}
-	<Button onclick={openState} disabled={d.transitions.length === 0} fullWidth={embedded}>Změnit stav</Button>
-	<Button variant="secondary" onclick={openDates} fullWidth={embedded}>Přepsat datum návratu / karantény</Button>
+{#snippet actionButtons()}
+	<Button onclick={openState} fullWidth={embedded}>Změnit stav</Button>
 {/snippet}
 
 <!-- In the panel next to the list: head and actions on the glass frame, the sections on a solid
@@ -758,104 +810,46 @@
 					<button type="button" class="icon" aria-label="Zavřít detail" title="Zavřít" onclick={() => onclose?.()}><X size={18} /></button>
 				</div>
 			{:else}
-				<div class="actions">{@render actionButtons(detail)}</div>
+				<div class="actions">{@render actionButtons()}</div>
 			{/if}
 		</header>
 
 		{#if embedded}
 			<div class="sheet body">
 				<section aria-label="Vlastnictví">{@render ownership(company)}</section>
-				<section aria-label="Návrat a karanténa">{@render returns(company, detail.overrides)}</section>
 				<section aria-label="Telefony">{@render phonesList(detail.phones)}</section>
+				<section aria-label="Várky">{@render batchesList(detail.batches ?? [])}</section>
+				{#if hasReturnData(company, detail.overrides)}<section aria-label="Návrat a karanténa">{@render returns(company, detail.overrides)}</section>{/if}
 				<section aria-label="Historie stavů">{@render historyList(detail.history)}</section>
 				<section aria-label="Historie údajů">{@render changesList(detail.changes ?? [])}</section>
-				<section aria-label="Obchodníci u tohoto IČO">{@render repsList(detail.assignments)}</section>
+				{#if detail.assignments.length}<section aria-label="Obchodníci u tohoto IČO">{@render repsList(detail.assignments)}</section>{/if}
 				<section aria-label="Subjekt">{@render subject(company)}</section>
 			</div>
-			<div class="actions">{@render actionButtons(detail)}</div>
+			<div class="actions">{@render actionButtons()}</div>
 		{:else}
 			<div class="grid">
 				<div class="col">
 					<section class="plate panel-pad" aria-label="Vlastnictví">{@render ownership(company)}</section>
-					<section class="plate panel-pad" aria-label="Návrat a karanténa">{@render returns(company, detail.overrides)}</section>
-					<section class="plate panel-pad" aria-label="Subjekt">{@render subject(company)}</section>
 					<section class="plate" aria-label="Telefony">{@render phonesTable(detail.phones)}</section>
+					<section class="plate panel-pad" aria-label="Subjekt">{@render subject(company)}</section>
+					{#if hasReturnData(company, detail.overrides)}<section class="plate panel-pad" aria-label="Návrat a karanténa">{@render returns(company, detail.overrides)}</section>{/if}
 				</div>
 				<div class="col">
+					<section class="plate panel-pad" aria-label="Várky">{@render batchesList(detail.batches ?? [])}</section>
 					<section class="plate panel-pad" aria-label="Historie stavů">{@render historyList(detail.history)}</section>
 					<section class="plate panel-pad" aria-label="Historie údajů">{@render changesList(detail.changes ?? [])}</section>
 				</div>
 			</div>
-			<section class="plate" aria-label="Obchodníci u tohoto IČO">{@render repsTable(detail.assignments)}</section>
+			{#if detail.assignments.length}<section class="plate" aria-label="Obchodníci u tohoto IČO">{@render repsTable(detail.assignments)}</section>{/if}
 		{/if}
 
 		<Dialog bind:open={stateOpen} title="Změnit stav IČO" busy={stateBusy}>
 			<p>
-				IČO <strong class="num">{company.ico}</strong> je ve stavu <strong>{stateLabel(company.state)}</strong>. Nabízejí se jen
-				přechody povolené v nastavení.
+				IČO <strong class="num">{company.ico}</strong> je ve stavu <strong>{stateLabel(company.state)}</strong>. Ručně jdou nastavit jen stavy mimo
+				várku (stavy „Ve várce“ a „Na ochranném userovi“ vznikají jen ve várce).
 			</p>
-			<Select label="Nový stav" placeholder="Vyberte…" options={transitionOptions} bind:value={toState} onchange={onTargetChange} />
-			{#if toState === 'login_oz'}
-				<Select
-					label="Obchodník"
-					placeholder="Vyberte…"
-					options={repOptions}
-					bind:value={repId}
-					hint="Držitelem se stane login vybraného obchodníka a založí se mu přidělení od dnešního dne."
-				/>
-			{:else if requiredHolder === 'pool'}
-				<Select
-					label="Pool"
-					placeholder="Vyberte…"
-					options={poolOptions}
-					bind:value={holderLogin}
-					hint="V tomto stavu IČO drží volný pool. Přiřazený obchodník a data vlastnictví se tím ukončí."
-				/>
-			{:else if requiredHolder}
-				<Field
-					label={requiredHolder === 'jiny_partner' ? 'Partner' : 'Login držitele'}
-					optional
-					bind:value={holderLogin}
-					hint={`Držitelem se stane: ${HOLDER_LABELS[requiredHolder]}.${
-						requiredHolder === 'superuser' ? ' Vlastnictví se počítá ode dneška, konec podle nastavení doby držení na superuseru.' : ''
-					}`}
-				/>
-			{:else if toState}
-				<div class="two">
-					<Select
-						label="Držitel"
-						placeholder="Beze změny"
-						options={holderOptions}
-						bind:value={holderType}
-						hint="Tento stav držitele sám nemění. Mění-li se s přechodem i držitel, vyberte ho."
-					/>
-					{#if holderType}
-						<Field
-							label="Login / pool / partner"
-							optional
-							bind:value={holderLogin}
-							list="holder-logins"
-							hint={holderType === 'pool' ? `Volné pooly: ${(options?.pools.free ?? []).join(', ') || '—'}` : undefined}
-						/>
-						<datalist id="holder-logins">
-							{#if holderType === 'pool'}
-								{#each options?.pools.free ?? [] as pool (pool)}<option value={pool}></option>{/each}
-							{/if}
-						</datalist>
-					{/if}
-				</div>
-			{/if}
-			<Field
-				label="Důvod"
-				multiline
-				rows={3}
-				bind:value={reason}
-				maxlength={1000}
-				optional={!!target && !target.note_required}
-				hint={target?.note_required
-					? 'U tohoto přechodu je důvod povinný. Zapíše se do historie i do auditu.'
-					: 'Zapíše se do historie i do auditu.'}
-			/>
+			<Select label="Nový stav" placeholder="Vyberte…" options={manualOptions} bind:value={toState} />
+			<Field label="Poznámka" optional multiline rows={3} bind:value={reason} maxlength={1000} hint="Např. odkud to víte. Zapíše se do historie." />
 			{#if toState}
 				<p class="summary">
 					<span class="text-muted">{stateLabel(company.state)}</span>
@@ -866,44 +860,33 @@
 			{#if stateError}<p class="error" role="alert">{stateError}</p>{/if}
 			{#snippet footer()}
 				<Button variant="secondary" onclick={() => (stateOpen = false)} disabled={stateBusy}>Zrušit</Button>
-				<Button onclick={submitState} loading={stateBusy}>{stateBusy ? 'Ukládám…' : 'Potvrdit změnu stavu'}</Button>
+				<Button onclick={submitState} loading={stateBusy}>Změnit stav</Button>
 			{/snippet}
 		</Dialog>
 
-		<Dialog bind:open={datesOpen} title="Přepsat datum návratu / karantény" busy={datesBusy}>
-			<p>
-				Ručně přepsané datum už automatický výpočet nezmění. Každé přepsání se s původní i novou hodnotou zapíše do auditu.
-			</p>
-			<div class="override">
-				<label class="check">
-					<input type="checkbox" bind:checked={overrideReturn} />
-					<span>Přepsat datum návratu <span class="text-muted">(teď {formatDate(company.return_on, 'není')})</span></span>
-				</label>
-				{#if overrideReturn}
-					<DateInput label="Nové datum návratu" bind:value={newReturnOn} bind:invalid={returnInvalid} hint="Prázdné pole datum smaže." />
-				{/if}
-			</div>
-			<div class="override">
-				<label class="check">
-					<input type="checkbox" bind:checked={overrideQuarantine} />
-					<span>Přepsat karanténu do <span class="text-muted">(teď {formatDate(company.quarantine_until, 'není')})</span></span>
-				</label>
-				{#if overrideQuarantine}
-					<DateInput
-						label="Nová karanténa do"
-						bind:value={newQuarantineUntil}
-						bind:invalid={quarantineInvalid}
-						hint="Prázdné pole karanténu smaže."
-					/>
-				{/if}
-			</div>
-			<Field label="Poznámka" multiline rows={3} bind:value={datesNote} maxlength={1000} hint="Povinná. Proč se datum mění." />
-			{#if datesError}<p class="error" role="alert">{datesError}</p>{/if}
+		<Dialog bind:open={phoneOpen} title={phoneEdit ? `Kontakt u čísla ${formatPhone(phoneEdit.phone)}` : 'Přidat telefonní číslo'} busy={phoneBusy}>
+			{#if !phoneEdit}
+				<Field label="Telefonní číslo" bind:value={newPhone} maxlength={30} hint="Např. 603 123 456 nebo +420 603 123 456." />
+			{/if}
+			<Field label="Jméno" optional bind:value={contactName} maxlength={120} />
+			<Field label="Funkce" optional bind:value={contactRole} maxlength={120} hint="Např. jednatel, účetní." />
+			{#if phoneEdit && !phoneEdit.is_primary}
+				<label class="check"><input type="checkbox" bind:checked={makePrimary} /> <span>Nastavit jako hlavní číslo</span></label>
+			{/if}
+			{#if phoneError}<p class="error" role="alert">{phoneError}</p>{/if}
 			{#snippet footer()}
-				<Button variant="secondary" onclick={() => (datesOpen = false)} disabled={datesBusy}>Zrušit</Button>
-				<Button onclick={submitDates} loading={datesBusy}>{datesBusy ? 'Ukládám…' : 'Potvrdit přepsání'}</Button>
+				<Button variant="secondary" onclick={() => (phoneOpen = false)} disabled={phoneBusy}>Zrušit</Button>
+				<Button onclick={submitPhone} loading={phoneBusy}>Uložit</Button>
 			{/snippet}
 		</Dialog>
+
+		<Confirm
+			bind:open={operatorOpen}
+			title="Ověřit operátora"
+			message={`Zjistit operátora u ${formatNumber(mobileCount)} mobilních čísel přes CheckMobi? Každé číslo je jeden placený dotaz.`}
+			confirmLabel="Ano, ověřit"
+			onConfirm={() => void checkOperator()}
+		/>
 	{/if}
 </div>
 
@@ -1227,12 +1210,6 @@
 	}
 
 	/* Dialog content */
-	.two {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: var(--space-3);
-		align-items: start;
-	}
 	.summary {
 		display: flex;
 		flex-wrap: wrap;
@@ -1246,10 +1223,6 @@
 	.summary .text-muted {
 		font-weight: 400;
 	}
-	.override {
-		display: grid;
-		gap: var(--space-2);
-	}
 	.check {
 		display: flex;
 		align-items: center;
@@ -1257,9 +1230,6 @@
 		min-height: var(--control-h);
 		font-weight: 600;
 		cursor: pointer;
-	}
-	.check .text-muted {
-		font-weight: 400;
 	}
 	.check input {
 		flex: none;
@@ -1279,12 +1249,6 @@
 
 	@container (max-width: 880px) {
 		.grid {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-	/* The dialogs sit in the top layer, so they follow the window, not the detail's width. */
-	@media (max-width: 600px) {
-		.two {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}
@@ -1320,5 +1284,31 @@
 	.changes .src {
 		display: block;
 		font-size: var(--text-small);
+	}
+	.section-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
+	}
+	div.pad {
+		padding: var(--space-3) var(--plate-pad-x) var(--plate-pad-y);
+	}
+	div.pad .section-actions {
+		margin-top: 0;
+	}
+	button.link {
+		border: 0;
+		background: none;
+		padding: 0;
+		margin-left: 8px;
+		font: inherit;
+		font-size: var(--text-small);
+		color: var(--ink);
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	.batches p {
+		margin: 0;
 	}
 </style>

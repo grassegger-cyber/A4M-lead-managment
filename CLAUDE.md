@@ -28,8 +28,8 @@ Interní aplikace pro vedení A4M: řízení vlastnictví IČO v Siebelu a pří
 ## Git
 
 - Každý krok má vlastní větev (např. `krok-02-master-databaze`). Do `main` přímo nepiš.
-- Commit a push dělej jen tehdy, když to Thomas řekne. Platí, dokud nerozhodne jinak.
-- Složka je na ploše v iCloudu. Když se git nebo instalace zasekne nebo vzniknou složky s příponou „ 2“, zastav se a řekni to Thomasovi. Nic nemaž.
+- Od 14. 12. 2026 commituj a pushuj bez ptaní (Thomas: „v pohodě všechny pushuj“). Práci z vedlejší větve po kontrolách sloučit do `main` a pushnout; push do `main` rovnou nasazuje, migraci databáze spouští Thomas ručně.
+- Pracovní kopie je mimo iCloud: `~/Projekty/A4M-lead-managment` (klon z GitHubu). Kopie na ploše v iCloudu se nepoužívá; když vzniknou složky s příponou „ 2“, řekni to Thomasovi a nic nemaž.
 
 ## Tajemství a osobní údaje
 
@@ -53,7 +53,8 @@ Interní aplikace pro vedení A4M: řízení vlastnictví IČO v Siebelu a pří
 - Zálohy schváleny 19. 11. 2026: noční, šifrované před odesláním (klíč drží jen Thomas), Cloudflare R2 v EU, držení 30 dní.
 - Repozitář je veřejný (rozhodnuto 19. 11. 2026). Vše, co se commitne, uvidí kdokoli: jen smyšlená data, žádné reálné vzory souborů, klíče ani zálohy.
 - Rozhodnuto 20. 11. 2026 (Změny zadání, návrh oddíly 3.4 a 5.1): záložky Rybníky (Callcentrum / Obchodníci, stavy leadů z Raynetu) a Exekutiva (koše Držet / Plovák / Odvlastnit), z leadů se ukládá jen IČO, fáze, vlastník, zdroj kontaktu a data (stav leadu a ID navíc jako návrh ke schválení), čtení z Raynetu jednou denně (návrh 6:00), aplikace zakládá leady dávky v Raynetu po jednom potvrzení dávky (zařazení do kroku 9 je návrh).
-- Otevřená rozhodnutí: pracovní složka mimo iCloud.
+- Od 14. 12. 2026 platí jednoduchý model várek (`docs/00-zadani.md`, Změny z 14. 12. 2026): úvodní obrazovka Várky s upozorněními na lhůty, várka se sestaví filtrem v seznamu IČO, ověří v ARES a CheckMobi, soubor pro robota ve formátu vzoru, výsledek robota přes Import s dnem návratu, ochrana 30 + 30 dní, odebrání z ochrany a statusy u IČO ve várce, soubor statusů. Migrace `0310_simple_model.sql`. Obrazovka Lhůty zrušena. Starší stavy a nastavení zůstávají v datech, v Nastavení jsou schované.
+- CheckMobi potřebuje tajemství `CHECKMOBI_API_KEY` v Supabase (Edge Functions → Secrets).
 
 ## Kontroly
 

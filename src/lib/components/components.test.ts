@@ -85,7 +85,7 @@ describe('shared components render on the server', () => {
 	});
 
 	it('StateDot uses the Czech label', () => {
-		expect(render(StateDot, { props: { state: 'u_robota_ocisteni' } }).body).toContain('U robota (očištění)');
+		expect(render(StateDot, { props: { state: 'u_robota_ocisteni' } }).body).toContain('Ve várce – čeká na robota');
 		expect(render(StateDot, { props: { state: null } }).body).toContain('—');
 	});
 

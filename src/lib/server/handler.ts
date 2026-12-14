@@ -1,7 +1,7 @@
 // The application's own API, independent of where it runs (Supabase function, local dev server):
 // POST { method, args } → { ok, data } | { ok: false, error, code }.
 // Login is checked once here, before any method runs. There is no public method.
-import type { Ctx } from './context.ts';
+import type { Ctx, Services } from './context.ts';
 import type { Queryable } from './db-types.ts';
 import { AppError, isAppError } from './errors.ts';
 import { getMethod } from './registry.ts';
@@ -24,6 +24,8 @@ export interface HandlerDeps {
 	now?: () => Date;
 	/** Region the function ran in, reported back in a header (EU check). */
 	region?: string | null;
+	/** Outside services (ARES, CheckMobi) and the secrets they need. */
+	services?: Services;
 }
 
 const ALLOWED_HEADERS = 'authorization, apikey, content-type, x-client-info, x-region';
@@ -123,7 +125,8 @@ export function createHandler(deps: HandlerDeps): (request: Request) => Promise<
 				actor: { id: row.id, name: fullName || row.email },
 				user: { id: row.id, email: row.email },
 				ip: clientIp(request),
-				userAgent: request.headers.get('user-agent')?.slice(0, 300) ?? null
+				userAgent: request.headers.get('user-agent')?.slice(0, 300) ?? null,
+				services: deps.services
 			};
 			authorized = true;
 			const result = await method(ctx, body.args ?? {});

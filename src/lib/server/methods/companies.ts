@@ -67,6 +67,14 @@ export interface CompanyFilter {
 	robotOutcome: string[];
 	/** Information that was never verified: 'state', 'phone' (no number with a verified operator), 'ico'. */
 	unverified: string[];
+	/** Year the company was founded (ARES), from–to. */
+	foundedFrom: number | null;
+	foundedTo: number | null;
+	/** Last time sent to the robot: 'never', or not within the last lastBatchDays days ('older'). */
+	lastBatch: 'never' | 'older' | null;
+	lastBatchDays: number | null;
+	/** CZ-NACE codes (prefixes) of the field of business. */
+	nace: string[];
 }
 
 function invalid(what: string): never {
@@ -139,7 +147,22 @@ export function parseFilter(args: any): CompanyFilter {
 		f.neverReturn === true || f.neverReturn === 'yes' ? true : f.neverReturn === false || f.neverReturn === 'no' ? false : null;
 	const hasPhone = f.hasPhone === 'yes' || f.hasPhone === 'no' ? f.hasPhone : null;
 	if (f.hasPhone !== undefined && f.hasPhone !== null && f.hasPhone !== '' && hasPhone === null) invalid('kontakt');
+	const year = (value: unknown, what: string): number | null => {
+		if (value === null || value === undefined || value === '') return null;
+		const n = Number(value);
+		if (!Number.isInteger(n) || n < 1800 || n > 2200) invalid(what);
+		return n;
+	};
+	const lastBatch = f.lastBatch === 'never' || f.lastBatch === 'older' ? f.lastBatch : null;
+	if (f.lastBatch !== undefined && f.lastBatch !== null && f.lastBatch !== '' && lastBatch === null) invalid('poslední várka');
+	const nace = toList(f.nace);
+	for (const code of nace) if (!/^[0-9A-Z]{1,6}$/.test(code)) invalid('obor');
 	return {
+		foundedFrom: year(f.foundedFrom, 'rok založení od'),
+		foundedTo: year(f.foundedTo, 'rok založení do'),
+		lastBatch,
+		lastBatchDays: lastBatch === 'older' ? (intOrNull(f.lastBatchDays, 'počet dní') ?? 90) : null,
+		nace,
 		hasPhone,
 		robotOutcome: listOf(f.robotOutcome, ROBOT_OUTCOME_KEYS, 'výsledek robota', true),
 		unverified: listOf(f.unverified, FRESHNESS_KINDS, 'neověřené údaje'),
@@ -151,7 +174,7 @@ export function parseFilter(args: any): CompanyFilter {
 		regionCode: codeList(f.regionCode, 'kraj', true),
 		districtCode: codeList(f.districtCode, 'okres'),
 		operator: listOf(f.operator, OPERATORS, 'operátor', true),
-		cohortId: idList(f.cohortId, 'dávka'),
+		cohortId: idList(f.cohortId, 'várka'),
 		channel: listOf(f.channel, CHANNELS, 'kanál', true),
 		salesRepId: idList(f.salesRepId, 'obchodník'),
 		dates,
@@ -278,6 +301,17 @@ export function buildWhere(filter: CompanyFilter): Where {
 	if (filter.icoValid === 'yes') conditions.push('c.ico_valid is true');
 	if (filter.icoValid === 'no') conditions.push('c.ico_valid is false');
 	if (filter.icoValid === 'unknown') conditions.push('c.ico_valid is null');
+	if (filter.foundedFrom !== null) conditions.push(`c.founded_on >= make_date(${p(filter.foundedFrom)}::int, 1, 1)`);
+	if (filter.foundedTo !== null) conditions.push(`c.founded_on < make_date(${p(filter.foundedTo)}::int + 1, 1, 1)`);
+	if (filter.nace.length) {
+		conditions.push(`exists (select 1 from unnest(c.nace_codes) n where ${filter.nace.map((code) => `n like ${p(`${code}%`)}`).join(' or ')})`);
+	}
+	// "Sent to the robot" = member of a batch that is no longer being assembled.
+	const sentBatch = `select 1 from cohort_members lb join cohorts lc on lc.id = lb.cohort_id where lb.ico = c.ico and lc.status <> 'draft'`;
+	if (filter.lastBatch === 'never') conditions.push(`not exists (${sentBatch})`);
+	if (filter.lastBatch === 'older') {
+		conditions.push(`not exists (${sentBatch} and coalesce(lc.sent_on, lc.created_at::date) > current_date - ${p(filter.lastBatchDays)}::int)`);
+	}
 
 	return { sql: conditions.length ? `where ${conditions.join(' and ')}` : '', params };
 }
@@ -385,7 +419,7 @@ const EXPORT_COLUMNS: { header: string; key: string; width: number; date?: boole
 	{ header: 'Držitel', key: 'holder', width: 14 },
 	{ header: 'Login držitele', key: 'holder_login', width: 18 },
 	{ header: 'Přiřazený OZ', key: 'sales_rep_name', width: 24 },
-	{ header: 'Dávka', key: 'cohort_code', width: 16 },
+	{ header: 'Poslední várka', key: 'cohort_code', width: 16 },
 	{ header: 'Kanál', key: 'channel', width: 14 },
 	{ header: 'Vlastnictví od', key: 'owned_from', width: 14, date: true },
 	{ header: 'Konec vlastnictví', key: 'ownership_ends_on', width: 16, date: true },
@@ -493,7 +527,7 @@ export const methods: MethodMap = {
 		const ico = requireIco(args?.ico);
 		const company = await ctx.db.one<Record<string, unknown> & { state: string }>(
 			`select c.ico, c.name, c.subject_type, c.legal_form_code, c.region_code, c.region_name, c.district_code,
-				c.district_name, c.nace_codes, c.founded_on, c.dissolved_on, c.ico_valid, c.ico_verified_at, c.state_verified_at, c.state,
+				c.district_name, c.nace_codes, c.founded_on, c.dissolved_on, c.ico_valid, c.ico_verified_at, c.ares_note, c.state_verified_at, c.state,
 				c.holder_type, c.holder_login, c.sales_rep_id, c.owned_from, c.ownership_ends_on, c.cohort_id, c.channel,
 				c.rounds_count, c.return_on, c.return_path, c.quarantine_until, c.never_return, c.return_on_overridden,
 				c.return_on_override_note, c.quarantine_overridden, c.quarantine_override_note, c.ca_number, c.siebel_owner,
@@ -508,7 +542,8 @@ export const methods: MethodMap = {
 		);
 		if (!company) throw new AppError('company_not_found', `IČO ${ico} v databázi není.`, 404);
 		const phones = await ctx.db.query(
-			`select id, phone, is_primary, operator, operator_verified_at, number_type, source, created_at
+			`select id, phone, is_primary, operator, operator_name, operator_verified_at, number_type, source, created_at,
+				contact_name, contact_role
 			 from company_phones where ico = $1 order by is_primary desc, id`,
 			[ico]
 		);
@@ -553,7 +588,14 @@ export const methods: MethodMap = {
 		} catch (e) {
 			if ((e as { code?: string })?.code !== '42P01') throw e;
 		}
-		return { company, phones, history, assignments, transitions, overrides, changes };
+		const batches = await ctx.db.query(
+			`select m.cohort_id::int as id, co.code as name, co.status, co.sent_on, co.result_on, m.robot_outcome, m.result_at,
+				m.removed_on, m.removed_note, m.planned_status, m.status_sent_on, m.state_before
+			 from cohort_members m join cohorts co on co.id = m.cohort_id
+			 where m.ico = $1 order by coalesce(co.sent_on, co.created_at::date) desc, m.cohort_id desc`,
+			[ico]
+		);
+		return { company, phones, history, assignments, transitions, overrides, changes, batches };
 	},
 
 	/**

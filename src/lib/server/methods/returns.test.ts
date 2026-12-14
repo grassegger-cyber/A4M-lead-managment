@@ -74,7 +74,7 @@ describe('returns.file and returns.confirm', () => {
 		]);
 		expect(file).toMatchObject({ extendCount: 2, blankCount: 1 });
 		const log = await db.one<{ details: any }>(`select details from audit_log where action = 'export.returned_statuses' order by id desc limit 1`);
-		expect(log!.details).toEqual({ rows: 3, extend: 2, blank: 1 });
+		expect(log!.details).toEqual({ rows: 3, extend: 2, status: 0, blank: 1 });
 	});
 
 	it('refuses an empty selection', async () => {
@@ -84,7 +84,7 @@ describe('returns.file and returns.confirm', () => {
 	it('moves the end of ownership only after the confirmation, once', async () => {
 		const before = await db.one<{ d: string }>('select ownership_ends_on as d from companies where ico = $1', [ico(2)]);
 		expect(before!.d).toBe('2026-12-01');
-		expect(await call('returns.confirm', { id: fileId })).toEqual({ extended: 2 });
+		expect(await call('returns.confirm', { id: fileId })).toEqual({ extended: 2, returned: 0 });
 		const rows = await db.query<Record<string, any>>(
 			`select ico, ownership_ends_on, ownership_extended_on from companies where ico = any($1::char(8)[]) order by ico`,
 			[[ico(2), ico(3), ico(6)]]

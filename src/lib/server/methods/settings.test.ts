@@ -194,18 +194,18 @@ describe('state transitions', () => {
 	});
 
 	it('warns when a change leaves a state unreachable, but still saves it', async () => {
-		// neni_v_siebelu is entered from three states; with all three closed nothing leads to it.
-		const entries = ['v_poolu', 've_filtru', 'u_robota_ocisteni'];
+		// odebrano is entered only from superuser; with that closed nothing leads to it.
+		const entries = ['superuser'];
 		let result: any;
 		for (const fromState of entries) {
-			result = await call(settings, 'settings.saveTransition', { fromState, toState: 'neni_v_siebelu', enabled: false });
+			result = await call(settings, 'settings.saveTransition', { fromState, toState: 'odebrano', enabled: false });
 		}
 		expect(result.changed).toBe(true);
-		expect(result.warnings.unreachable).toContain('neni_v_siebelu');
+		expect(result.warnings.unreachable).toContain('odebrano');
 		const { problems } = await call(settings, 'settings.transitions');
-		expect(problems.unreachable).toContain('neni_v_siebelu');
+		expect(problems.unreachable).toContain('odebrano');
 		for (const fromState of entries) {
-			await call(settings, 'settings.saveTransition', { fromState, toState: 'neni_v_siebelu', enabled: true });
+			await call(settings, 'settings.saveTransition', { fromState, toState: 'odebrano', enabled: true });
 		}
 		expect((await call(settings, 'settings.transitions')).problems.unreachable).toEqual([]);
 	});

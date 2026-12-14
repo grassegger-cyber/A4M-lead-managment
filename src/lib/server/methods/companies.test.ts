@@ -521,7 +521,7 @@ describe('companies.export', () => {
 		expect(start.columns[0]).toMatchObject({ header: 'IČO', key: 'ico' });
 		expect(rows).toHaveLength(19);
 		expect(rows[0].ico).toBe(ico(2));
-		expect(rows[0].state_label).toBe('Superuser');
+		expect(rows[0].state_label).toBe('Na ochranném userovi');
 		expect(rows[0].ownership_ends_on).toMatch(/^2026-12-\d\d$/);
 		const row = await db.one<{ details: any; description: string; actor_name: string }>(
 			`select details, description, actor_name from audit_log where action = 'export.companies' order by id desc limit 1`

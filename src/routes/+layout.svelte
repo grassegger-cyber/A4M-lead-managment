@@ -2,10 +2,8 @@
 	import '../app.css';
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
-	import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 	import Building from '@lucide/svelte/icons/building';
 	import Upload from '@lucide/svelte/icons/upload';
-	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Layers from '@lucide/svelte/icons/layers';
 	import Settings from '@lucide/svelte/icons/settings';
 	import ScrollText from '@lucide/svelte/icons/scroll-text';
@@ -26,11 +24,9 @@
 	});
 
 	const nav = [
-		{ href: '/', label: 'Přehled', icon: LayoutDashboard },
+		{ href: '/', label: 'Várky', icon: Layers, also: '/davky' },
 		{ href: '/ico', label: 'IČO', icon: Building },
 		{ href: '/import', label: 'Import', icon: Upload },
-		{ href: '/davky', label: 'Dávky', icon: Layers },
-		{ href: '/lhuty', label: 'Lhůty', icon: CalendarClock },
 		{ href: '/nastaveni', label: 'Nastavení', icon: Settings },
 		{ href: '/audit', label: 'Audit', icon: ScrollText }
 	];
@@ -47,7 +43,8 @@
 		else if (auth.status === 'ready' && onLogin) void goto('/', { replaceState: true });
 	});
 
-	function isActive(href: string): boolean {
+	function isActive(href: string, also?: string): boolean {
+		if (also && (path === also || path.startsWith(also + '/'))) return true;
 		return href === '/' ? path === '/' : path === href || path.startsWith(href + '/');
 	}
 
@@ -81,7 +78,7 @@
 	<div class="shell">
 		<a class="skip" href="#obsah">Přeskočit na obsah</a>
 		<aside class="nav glass">
-			<a class="brand" href="/" aria-label="A4M Lead management, přehled">
+			<a class="brand" href="/" aria-label="A4M Lead management, várky">
 				<span class="logo-tile"><img src="/a4m-logo.png" alt="A4M" width="118" height="28" /></span>
 				<span class="brand-sub">Lead management</span>
 			</a>
@@ -89,7 +86,7 @@
 				<ul>
 					{#each nav as item (item.href)}
 						<li>
-							<a href={item.href} class:active={isActive(item.href)} aria-current={isActive(item.href) ? 'page' : undefined}>
+							<a href={item.href} class:active={isActive(item.href, item.also)} aria-current={isActive(item.href, item.also) ? 'page' : undefined}>
 								<item.icon size={18} />
 								<span>{item.label}</span>
 							</a>

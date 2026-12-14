@@ -493,7 +493,7 @@ describe('imports: stav z robota', () => {
 		const by = Object.fromEntries(rows.map((r) => [r.ico, r]));
 		expect(by[A]).toMatchObject({ state: 'superuser', holder_type: 'superuser', holder_login: 'KAJZARJ2', owned_from: '2026-11-01', ownership_ends_on: '2026-12-01' });
 		expect(by[B]).toMatchObject({ state: 'neni_v_siebelu', holder_type: 'neznamo', owned_from: null });
-		expect(by[C]).toMatchObject({ state: 'v_poolu', holder_type: 'jiny_partner', holder_login: null });
+		expect(by[C]).toMatchObject({ state: 'robot_ne', holder_type: 'jiny_partner', holder_login: null });
 		expect(by[D]).toMatchObject({ state: 'login_oz', holder_type: 'login_oz', holder_login: 'TEST_OZ01' });
 		expect(by[E]).toMatchObject({ state: 'v_poolu', holder_type: 'neznamo' });
 
@@ -505,7 +505,7 @@ describe('imports: stav z robota', () => {
 		expect(history).toEqual([
 			{ ico: A, from_state: 'v_poolu', to_state: 'superuser', to_holder: 'superuser:KAJZARJ2', reason_code: 'import_robot_owned', source: 'import' },
 			{ ico: B, from_state: 'v_poolu', to_state: 'neni_v_siebelu', to_holder: 'neznamo', reason_code: 'import_robot_missing', source: 'import' },
-			{ ico: C, from_state: 'v_poolu', to_state: 'v_poolu', to_holder: 'jiny_partner', reason_code: 'import_robot_other_owner', source: 'import' }
+			{ ico: C, from_state: 'v_poolu', to_state: 'robot_ne', to_holder: 'jiny_partner', reason_code: 'import_robot_other_owner', source: 'import' }
 		]);
 	});
 
@@ -734,14 +734,14 @@ describe('imports: the choice covers every column (state from the robot, main ph
 		let id = await staged({ robot_status: 'NE' });
 		expect(await field(id, 'robot_status')).toMatchObject({ differs: 1, fills: 0, overwrite: true });
 		expect((await call('imports.diffRows', { id, field: 'robot_status' })).items[0]).toMatchObject({
-			current: 'Není v Siebelu · Neznámo',
-			incoming: 'Není v Siebelu · Jiný partner'
+			current: 'Doplnit do Siebelu · Neznámo',
+			incoming: 'Robot – NE · Jiný partner'
 		});
 		await apply(id, []);
 		expect(await company()).toMatchObject({ state: 'neni_v_siebelu', holder_type: 'neznamo' });
 		id = await staged({ robot_status: 'NE' });
 		await apply(id, ['robot_status']);
-		expect(await company()).toMatchObject({ state: 'neni_v_siebelu', holder_type: 'jiny_partner' });
+		expect(await company()).toMatchObject({ state: 'robot_ne', holder_type: 'jiny_partner' });
 	});
 
 	it('another start of ownership moves the dates only when chosen', async () => {

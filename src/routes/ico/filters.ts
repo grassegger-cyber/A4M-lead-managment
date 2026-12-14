@@ -44,6 +44,14 @@ export interface ListState {
 	roundsMax: string;
 	icoValid: string;
 	neverReturn: string;
+	/** Year founded (ARES), from–to. */
+	foundedFrom: string;
+	foundedTo: string;
+	/** CZ-NACE codes or their beginnings (field of business). */
+	nace: string[];
+	/** '' | 'never' | 'older': never sent to the robot, or not within lastBatchDays days. */
+	lastBatch: string;
+	lastBatchDays: string;
 	sortKey: string;
 	sortDir: 'asc' | 'desc';
 	page: number;
@@ -64,7 +72,8 @@ const LIST_PARAMS: [ListKey, string][] = [
 	['channel', 'channel'],
 	['salesRepId', 'rep'],
 	['unverified', 'unver'],
-	['robotOutcome', 'robot']
+	['robotOutcome', 'robot'],
+	['nace', 'nace']
 ];
 const TEXT_PARAMS: [ListKey, string][] = [
 	['q', 'q'],
@@ -87,7 +96,11 @@ const TEXT_PARAMS: [ListKey, string][] = [
 	['roundsMin', 'roundsMin'],
 	['roundsMax', 'roundsMax'],
 	['icoValid', 'valid'],
-	['neverReturn', 'never']
+	['neverReturn', 'never'],
+	['foundedFrom', 'foundedFrom'],
+	['foundedTo', 'foundedTo'],
+	['lastBatch', 'lastBatch'],
+	['lastBatchDays', 'lastBatchDays']
 ];
 
 /** Filters shown in the collapsible "more filters" panel (used for the badge with their count). */
@@ -119,7 +132,11 @@ export const MORE_FILTER_KEYS: ListKey[] = [
 	'roundsMin',
 	'roundsMax',
 	'icoValid',
-	'neverReturn'
+	'neverReturn',
+	'foundedFrom',
+	'foundedTo',
+	'nace',
+	'lastBatch'
 ];
 
 export function emptyState(): ListState {
@@ -156,6 +173,11 @@ export function emptyState(): ListState {
 		roundsMax: '',
 		icoValid: '',
 		neverReturn: '',
+		foundedFrom: '',
+		foundedTo: '',
+		nace: [],
+		lastBatch: '',
+		lastBatchDays: '',
 		sortKey: DEFAULT_SORT.key,
 		sortDir: DEFAULT_SORT.dir,
 		page: 1,
@@ -240,7 +262,12 @@ export function toApiArgs(s: ListState) {
 			roundsMin: s.roundsMin,
 			roundsMax: s.roundsMax,
 			icoValid: s.icoValid,
-			neverReturn: s.neverReturn
+			neverReturn: s.neverReturn,
+			foundedFrom: s.foundedFrom,
+			foundedTo: s.foundedTo,
+			nace: s.nace,
+			lastBatch: s.lastBatch,
+			lastBatchDays: s.lastBatch === 'older' ? s.lastBatchDays : ''
 		},
 		sort: { key: s.sortKey, dir: s.sortDir },
 		page: s.page,

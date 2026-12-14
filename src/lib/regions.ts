@@ -1,6 +1,7 @@
 // Czech regions (kraje) and districts (okresy). Public geography, no personal data.
 // Codes: region = RÚIAN VÚSC code, district = ČSÚ okres code, as ARES is expected to return
-// them (kodKraje / kodOkresu). NOT yet verified against a live ARES response.
+// them (kodKraje / kodOkresu). Verified against live ARES answers on 14. 12. 2026 (27 / 3207,
+// 132 / 3807); Praha comes from ARES without a district and is stored as 3100.
 
 export interface District {
 	code: string;

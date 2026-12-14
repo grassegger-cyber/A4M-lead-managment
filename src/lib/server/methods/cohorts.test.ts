@@ -78,7 +78,7 @@ describe('a batch sent to the robot', () => {
 		const rows = await db.query<Record<string, any>>(`select ico, state, holder_type from companies where ico = any($1::char(8)[]) order by ico`, [[1, 2, 3, 4].map(ico)]);
 		expect(rows).toEqual([
 			{ ico: ico(1), state: 'superuser', holder_type: 'superuser' },
-			{ ico: ico(2), state: 'v_poolu', holder_type: 'jiny_partner' }, // not released: back from the robot
+			{ ico: ico(2), state: 'robot_ne', holder_type: 'jiny_partner' }, // another partner holds it: Robot – NE
 			{ ico: ico(3), state: 'neni_v_siebelu', holder_type: 'neznamo' },
 			{ ico: ico(4), state: 'u_robota_ocisteni', holder_type: 'neznamo' } // no answer yet
 		]);
@@ -100,7 +100,7 @@ describe('a batch sent to the robot', () => {
 		);
 		const file = await call('returns.file', { cohortId });
 		expect(file.rows).toEqual([[ico(1), 'Prodloužit o 30 dnů']]);
-		expect(await call('returns.confirm', { id: file.id })).toEqual({ extended: 1 });
+		expect(await call('returns.confirm', { id: file.id })).toEqual({ extended: 1, returned: 0 });
 		const { cohort, files } = await call('cohorts.get', { id: cohortId });
 		expect(cohort).toMatchObject({ held: 1, extendable: 0, first_end_on: '2027-01-29' });
 		expect(files).toHaveLength(1);

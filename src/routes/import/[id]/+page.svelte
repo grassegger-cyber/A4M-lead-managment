@@ -430,7 +430,7 @@
 							<tr class="good">
 								<th scope="row"><StateDot state="" dot={{ color: 'ink', variant: 'solid' }} label="Nová IČO" /></th>
 								<td class="num">{formatNumber(counts.new)}</td>
-								<td class="text-muted">Založí se ve stavu „V poolu“ se záznamem v historii.</td>
+								<td class="text-muted">Založí se ve stavu „V databázi“ se záznamem v historii.</td>
 							</tr>
 							<tr class="good">
 								<th scope="row"><StateDot state="" dot={{ color: 'ink', variant: 'ring' }} label="IČO, která už v databázi jsou" /></th>
@@ -463,19 +463,19 @@
 							</tr>
 							{#if imp.robot}
 								<tr>
-									<th scope="row"><StateDot state="superuser" label="Robot: jsme vlastníkem" /></th>
+									<th scope="row"><StateDot state="superuser" label="Robot: ANO" /></th>
 									<td class="num">{formatNumber(imp.robot.owned)}</td>
-									<td class="text-muted">Stav „Superuser“ na ochranném useru, vlastnictví od data v souboru nebo ode dne importu.</td>
+									<td class="text-muted">Stav „Na ochranném userovi“. Ochrana 30 dní (jednou jde prodloužit o dalších 30) běží ode dne, kdy se výsledek vrátil.</td>
 								</tr>
 								<tr>
-									<th scope="row"><StateDot state="neni_v_siebelu" label="Robot: není v Siebelu" /></th>
+									<th scope="row"><StateDot state="neni_v_siebelu" label="Robot: ANO – doplň do Siebelu" /></th>
 									<td class="num">{formatNumber(imp.robot.missing)}</td>
-									<td class="text-muted">Stav „Není v Siebelu“. IČO je potřeba v Siebelu ručně založit.</td>
+									<td class="text-muted">Stav „Doplnit do Siebelu“. IČO si v Siebelu založí obchodník na svého usera.</td>
 								</tr>
 								<tr>
-									<th scope="row"><StateDot state="" dot={{ color: 'grey', variant: 'solid' }} label="Robot: jiný vlastník" /></th>
+									<th scope="row"><StateDot state="robot_ne" label="Robot: NE" /></th>
 									<td class="num">{formatNumber(imp.robot.otherOwner)}</td>
-									<td class="text-muted">Stav se nemění, jako držitel se zapíše „Jiný partner – nerozpoznáno“.</td>
+									<td class="text-muted">Stav „Robot – NE“ s dnešním datem: IČO má jiný partner.</td>
 								</tr>
 								{#if imp.robot.skipped > 0}
 									<tr>
@@ -596,7 +596,7 @@
 				</div>
 				<div class="toolbar decide">
 					{#if imp.cohortId}
-						<Button href="/davky/{imp.cohortId}">Otevřít dávku „{imp.cohortName}“</Button>
+						<Button href="/davky/{imp.cohortId}">Otevřít várku „{imp.cohortName}“</Button>
 					{/if}
 					<Button href="/ico?state=v_poolu" variant="secondary">Zobrazit IČO v poolu</Button>
 					<Button href="/import" variant="ghost">Další import</Button>
@@ -662,7 +662,7 @@
 >
 	{#if counts}
 		<ul class="confirm-list">
-			<li><strong class="num">{formatNumber(counts.new)}</strong> {plural(counts.new, 'nové IČO se založí', 'nová IČO se založí', 'nových IČO se založí')} ve stavu „V poolu“.</li>
+			<li><strong class="num">{formatNumber(counts.new)}</strong> {plural(counts.new, 'nové IČO se založí', 'nová IČO se založí', 'nových IČO se založí')} ve stavu „V databázi“.</li>
 			<li><strong class="num">{formatNumber(counts.update)}</strong> {plural(counts.update, 'existujícímu IČO', 'existujícím IČO', 'existujícím IČO')} se doplní chybějící údaje a telefony{#if imp?.robot}; stav a vlastnictví se změní podle sloupce „Stav z robota“{:else}; stav a vlastnictví zůstanou{/if}.</li>
 			{#if overwriteCount + keepCount > 0}
 				<li>

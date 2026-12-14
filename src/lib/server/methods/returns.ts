@@ -27,6 +27,12 @@ function fileSettings(settings: Record<string, unknown>) {
 		return value;
 	};
 	return {
+		labels: {
+			interest: text(labels?.interest, 'interest'),
+			no_interest: text(labels?.no_interest, 'no_interest'),
+			isolation: text(labels?.isolation, 'isolation'),
+			unreachable: text(labels?.unreachable, 'unreachable')
+		} as Record<string, string>,
 		extend: text(labels?.extend, 'extend'),
 		sheet: text(file?.sheet, 'sheet'),
 		icoHeader: text(file?.ico_header, 'ico_header'),
@@ -44,11 +50,13 @@ interface ReturnRow {
 	confirmed_at: Date | null;
 	confirmed_by_name: string | null;
 	extended_count: number | null;
+	status_count: number;
+	returned_count: number | null;
 	cancelled_at: Date | null;
 }
 
 const RETURN_COLUMNS = `id::int as id, created_at, created_by_name, total, extend_count, blank_count, confirmed_at,
-	confirmed_by_name, extended_count, cancelled_at`;
+	confirmed_by_name, extended_count, status_count, returned_count, cancelled_at`;
 
 export const methods: MethodMap = {
 	/**
@@ -101,9 +109,10 @@ export const methods: MethodMap = {
 	/**
 	 * Builds the content of a file of returned statuses and remembers what was in it.
 	 * args: { endsFrom?, endsTo? } (range of ends of ownership) or the filter of companies.list.
-	 * Every IČO that was not extended yet gets "Prodloužit o 30 dnů"; one that already used its
-	 * extension gets an empty status to be filled in by hand.
-	 * Returns { id, filename, sheet, headers, rows: [[ico, status]], extendCount, blankCount }.
+	 * An IČO with a status chosen in its batch gets that status; any other IČO that was not
+	 * extended yet gets "Prodloužit o 30 dnů"; one that already used its extension and has no status
+	 * gets an empty status to be filled in by hand.
+	 * Returns { id, filename, sheet, headers, rows: [[ico, status]], extendCount, statusCount, blankCount }.
 	 */
 	'returns.file': async (ctx, args) => {
 		const settings = fileSettings(await getSettings(ctx.db, 'returned_statuses.'));
@@ -125,24 +134,27 @@ export const methods: MethodMap = {
 		let cohortId: number | null = null;
 		if (args?.cohortId !== undefined && args?.cohortId !== null && args?.cohortId !== '') {
 			cohortId = Math.floor(Number(args.cohortId));
-			if (!Number.isInteger(cohortId) || cohortId < 1) throw new AppError('cohort_invalid', 'Neplatná dávka.');
+			if (!Number.isInteger(cohortId) || cohortId < 1) throw new AppError('cohort_invalid', 'Neplatná várka.');
 			params.push(cohortId);
 			conditions.push(`c.ico in (select m.ico from cohort_members m where m.cohort_id = $${params.length})`);
 		}
 		return inTransaction(ctx, async (tx) => {
-			const found = await tx.db.query<{ ico: string; extended: boolean }>(
-				`select c.ico, (c.ownership_extended_on is not null) as extended
-				 from companies c where ${conditions.join(' and ')} order by c.ico`,
+			const found = await tx.db.query<{ ico: string; extended: boolean; status: string | null }>(
+				`select c.ico, (c.ownership_extended_on is not null) as extended, m.planned_status as status
+				 from companies c left join cohort_members m on m.cohort_id = c.cohort_id and m.ico = c.ico
+				 where ${conditions.join(' and ')} order by c.ico`,
 				params
 			);
 			if (!found.length) {
 				throw new AppError('return_empty', 'Výběru neodpovídá žádné IČO, které držíme na ochranném useru.');
 			}
-			const extendCount = found.filter((r) => !r.extended).length;
-			const blankCount = found.length - extendCount;
+			const key = (r: { extended: boolean; status: string | null }) => r.status ?? (r.extended ? null : 'extend');
+			const statusCount = found.filter((r) => r.status).length;
+			const extendCount = found.filter((r) => key(r) === 'extend').length;
+			const blankCount = found.length - extendCount - statusCount;
 			const created = await tx.db.one<{ id: number }>(
-				`insert into status_returns (created_at, created_by, created_by_name, filter, total, extend_count, blank_count, cohort_id)
-				 values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8) returning id`,
+				`insert into status_returns (created_at, created_by, created_by_name, filter, total, extend_count, blank_count, cohort_id, status_count)
+				 values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9) returning id`,
 				[
 					tx.now(),
 					tx.actor.id,
@@ -151,29 +163,34 @@ export const methods: MethodMap = {
 					found.length,
 					extendCount,
 					blankCount,
-					cohortId
+					cohortId,
+					statusCount
 				]
 			);
 			const id = Number(created!.id);
 			await tx.db.run(
 				`insert into status_return_items (return_id, ico, status_key)
-				 select $1, t.ico, case when t.extended then null else 'extend' end
-				 from jsonb_to_recordset($2::jsonb) as t(ico char(8), extended boolean)`,
-				[id, JSON.stringify(found)]
+				 select $1, t.ico, t.status_key
+				 from jsonb_to_recordset($2::jsonb) as t(ico char(8), status_key text)`,
+				[id, JSON.stringify(found.map((r) => ({ ico: r.ico, status_key: key(r) })))]
 			);
 			await audit(tx, 'export.returned_statuses', {
 				entity: 'status_return',
 				entityId: id,
-				description: `Soubor vrácení statusů č. ${id}: ${found.length} IČO, z toho ${extendCount} k prodloužení`,
-				details: { rows: found.length, extend: extendCount, blank: blankCount }
+				description: `Soubor vrácení statusů č. ${id}: ${found.length} IČO, z toho ${extendCount} k prodloužení a ${statusCount} se statusem`,
+				details: { rows: found.length, extend: extendCount, status: statusCount, blank: blankCount }
 			});
 			return {
 				id,
 				filename: `vraceni-statusu-${czechToday(tx.now())}-c${id}.xlsx`,
 				sheet: settings.sheet,
 				headers: [settings.icoHeader, settings.statusHeader],
-				rows: found.map((r) => [r.ico, r.extended ? '' : settings.extend]),
+				rows: found.map((r) => {
+					const k = key(r);
+					return [r.ico, k === 'extend' ? settings.extend : k ? settings.labels[k] : ''];
+				}),
 				extendCount,
+				statusCount,
 				blankCount
 			};
 		});
@@ -211,19 +228,39 @@ export const methods: MethodMap = {
 				from u`,
 				[id, days, today, tx.now(), `Soubor vrácení statusů č. ${id}`, tx.actor.id, tx.actor.name]
 			);
-			await tx.db.run(`update status_returns set confirmed_at = $2, confirmed_by_name = $3, extended_count = $4 where id = $1`, [
-				id,
-				tx.now(),
-				tx.actor.name,
-				extended
-			]);
+			// IČO sent back with a final status leave the protection.
+			const returned = await tx.db.run(
+				`with l as (
+					select c.ico, c.holder_type, c.holder_login, c.cohort_id, i.status_key
+					from status_return_items i join companies c on c.ico = i.ico
+					where i.return_id = $1 and i.status_key is not null and i.status_key <> 'extend' and ${HELD}
+					for update of c
+				), u as (
+					update companies c set state = 'vraceno', holder_type = 'neznamo', holder_login = null, state_verified_at = $2
+					from l where c.ico = l.ico returning c.ico
+				), mm as (
+					update cohort_members m set status_sent_on = $3::date, planned_status = l.status_key
+					from l join u on u.ico = l.ico where m.cohort_id = l.cohort_id and m.ico = l.ico returning m.ico
+				)
+				insert into company_state_history
+					(ico, at, from_state, to_state, from_holder, to_holder, reason_code, note, cohort_id, source, actor_id, actor_name)
+				select l.ico, $2, 'superuser', 'vraceno',
+					case when l.holder_login is null then l.holder_type else l.holder_type || ':' || l.holder_login end, 'neznamo',
+					'status_returned', ($4::jsonb ->> l.status_key) || ' (soubor č. ' || $1 || ')', l.cohort_id, 'manual', $5, $6
+				from l join u on u.ico = l.ico`,
+				[id, tx.now(), today, JSON.stringify(fileSettings(await getSettings(tx.db, 'returned_statuses.')).labels), tx.actor.id, tx.actor.name]
+			);
+			await tx.db.run(
+				`update status_returns set confirmed_at = $2, confirmed_by_name = $3, extended_count = $4, returned_count = $5 where id = $1`,
+				[id, tx.now(), tx.actor.name, extended, returned]
+			);
 			await audit(tx, 'returns.confirmed', {
 				entity: 'status_return',
 				entityId: id,
-				description: `Soubor vrácení statusů č. ${id} potvrzen jako odeslaný: prodlouženo ${extended} IČO o ${days} dní`,
-				details: { extended, days, in_file: file.extend_count }
+				description: `Soubor vrácení statusů č. ${id} potvrzen jako odeslaný: prodlouženo ${extended} IČO o ${days} dní, vráceno se statusem ${returned}`,
+				details: { extended, returned, days, in_file: file.extend_count }
 			});
-			return { extended };
+			return { extended, returned };
 		});
 	},
 

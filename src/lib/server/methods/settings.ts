@@ -52,7 +52,9 @@ const GROUP_LABELS: Record<string, string> = {
 	list: 'Seznamy',
 	retention: 'Uchovávání dat',
 	backup: 'Zálohy',
-	import: 'Import z Excelu'
+	import: 'Import z Excelu',
+	batch: 'Várky',
+	returned_statuses: 'Soubor statusů'
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>

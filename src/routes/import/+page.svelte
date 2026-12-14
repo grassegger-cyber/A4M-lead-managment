@@ -4,7 +4,8 @@
 	import { page } from '$app/state';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import { call } from '$lib/api';
-	import { formatDate, formatDateTime, formatNumber, plural } from '$lib/format';
+	import { formatDate, formatDateTime, formatNumber, plural, toIsoDate } from '$lib/format';
+	import DateInput from '../ico/DateInput.svelte';
 	import { cellText, columnLetter } from '$lib/import/cells';
 	import { guessMapping, headerKey, isEmptyRawRow } from '$lib/import/rows';
 	import type { ImportField, RawRow } from '$lib/import/rows';
@@ -45,7 +46,9 @@
 	const resultCohortName = $derived(page.url.searchParams.get('nazev') ?? '');
 	let chosenPurpose = $state<'database' | 'cleaning'>('database');
 	const purpose = $derived<'database' | 'cleaning' | 'robot_result'>(resultCohortId ? 'robot_result' : chosenPurpose);
-	let cohortName = $state(`Očištění ${formatDate(new Date())}`);
+	let cohortName = $state(`Várka ${formatDate(new Date())}`);
+	// The day the answer of the robot came back: the protection (30 + 30 days) runs from it.
+	let resultOn = $state(toIsoDate(new Date()));
 
 	// ---------- step 1: file ----------
 	let step = $state<'file' | 'mapping' | 'uploading'>('file');
@@ -316,7 +319,7 @@
 				headerMap,
 				purpose,
 				...(purpose === 'cleaning' ? { cohortName: cohortName.trim() } : {}),
-				...(purpose === 'robot_result' ? { cohortId: resultCohortId } : {})
+				...(purpose === 'robot_result' ? { cohortId: resultCohortId, resultOn } : {})
 			});
 			importId = imp.id;
 			sent = 0;
@@ -435,10 +438,13 @@
 {:else if step === 'file'}
 	{#if purpose === 'robot_result'}
 		<div class="panel panel-pad purpose-note">
-			<p><strong>Výstup z robota k dávce „{resultCohortName || `č. ${resultCohortId}`}“.</strong></p>
+			<p><strong>Výsledek z robota k várce „{resultCohortName || `č. ${resultCohortId}`}“.</strong></p>
 			<p class="text-muted">
-				Soubor musí mít sloupec IČO a sloupec „Stav z robota“ (ANO / NE / ANO - doplň do Siebelu). Výsledek se zapíše k IČO této dávky.
+				Soubor musí mít sloupec IČO a sloupec s výsledkem (RESULT: ANO / NE / ANO - doplň do Siebelu). Výsledek se zapíše k IČO této várky.
 			</p>
+			<div class="cohort-name">
+				<DateInput label="Den, kdy se výsledek vrátil" hint="Od tohoto dne běží ochrana na ochranném userovi." bind:value={resultOn} />
+			</div>
 		</div>
 	{:else}
 		<div class="panel panel-pad purpose" role="radiogroup" aria-label="K čemu soubor slouží">
@@ -452,13 +458,13 @@
 			<label class="option" class:on={chosenPurpose === 'cleaning'}>
 				<input type="radio" name="purpose" value="cleaning" bind:group={chosenPurpose} />
 				<span>
-					<strong>Na očištění (nová dávka pro robota)</strong>
-					<span class="text-muted">Seznam IČO, který posíláte robotovi. Vznikne dávka, ke které pak nahrajete výstup z robota.</span>
+					<strong>Várka, která už je u robota</strong>
+					<span class="text-muted">Seznam IČO, který jste robotovi poslali mimo aplikaci. Vznikne várka, ke které pak nahrajete výsledek. (Novou várku jinak sestavíte v seznamu IČO.)</span>
 				</span>
 			</label>
 			{#if chosenPurpose === 'cleaning'}
 				<div class="cohort-name">
-					<Field label="Název dávky" bind:value={cohortName} maxlength={80} required />
+					<Field label="Název várky" bind:value={cohortName} maxlength={80} required />
 				</div>
 			{/if}
 		</div>

@@ -3,17 +3,17 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Download from '@lucide/svelte/icons/download';
+	import Layers from '@lucide/svelte/icons/layers';
 	import Search from '@lucide/svelte/icons/search';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import { call } from '$lib/api';
 	import { buildWorkbook, saveBlob } from '$lib/excel/write';
 	import type { SheetColumn } from '$lib/excel/write';
 	import {
-		CHANNELS,
 		CHANNEL_LABELS,
+		CURRENT_STATES,
 		HOLDER_LABELS,
 		holderDetail,
-		HOLDER_TYPES,
 		OPERATORS,
 		OPERATOR_LABELS,
 		STATES,
@@ -32,6 +32,7 @@
 	import type { Column, Sort } from '$lib/components/Table.svelte';
 	import StateDot from '$lib/components/StateDot.svelte';
 	import Confirm from '$lib/components/Confirm.svelte';
+	import Dialog from '$lib/components/Dialog.svelte';
 	import Age from '$lib/components/Age.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { toast } from '$lib/components/toasts.svelte';
@@ -83,7 +84,7 @@
 	const DETAIL_PARAM = 'detail';
 	/** Narrower than this the detail does not fit beside the list and opens as a page. */
 	const SPLIT_MIN_WIDTH = 1180;
-	const COLUMNS_STORAGE_KEY = 'ico-list-columns';
+	const COLUMNS_STORAGE_KEY = 'ico-list-columns-v2';
 
 	let form = $state<ListState>(parseQuery(page.url.searchParams));
 	let result = $state<ListResult | null>(null);
@@ -92,6 +93,13 @@
 	let options = $state<Options | null>(null);
 	let showMore = $state(countActive(parseQuery(page.url.searchParams), MORE_FILTER_KEYS) > 0);
 	let exportOpen = $state(false);
+	// New batch from the current filter.
+	let batchOpen = $state(false);
+	let batchName = $state('');
+	let batchNote = $state('');
+	let batchBusy = $state(false);
+	let batchError = $state<string | null>(null);
+	let naceText = $state('');
 
 	let controller: AbortController | null = null;
 	let lastNavigated: string | null = null;
@@ -104,8 +112,11 @@
 	const pageSizes = $derived([25, 50, 100, 200].filter((n) => n <= (options?.maxPageSize ?? 200)));
 	const detailIco = $derived(normalizeIco(page.url.searchParams.get(DETAIL_PARAM) ?? '') ?? '');
 
-	const stateOptions = STATES.map((value) => ({ value, label: STATE_LABELS[value] }));
-	const holderOptions = HOLDER_TYPES.map((value) => ({ value, label: HOLDER_LABELS[value] }));
+	// The states of the simple model; the earlier ones only when the database still has them.
+	const stateOptions = [
+		...CURRENT_STATES.map((value) => ({ value, label: STATE_LABELS[value] })),
+		...STATES.filter((s) => !(CURRENT_STATES as readonly string[]).includes(s)).map((value) => ({ value, label: STATE_LABELS[value] }))
+	];
 	const subjectOptions = [
 		...SUBJECT_TYPES.map((value) => ({ value, label: `${value} · ${SUBJECT_TYPE_LABELS[value]}` })),
 		{ value: NONE, label: 'Neurčeno' }
@@ -115,10 +126,6 @@
 		...OPERATORS.map((value) => ({ value, label: OPERATOR_LABELS[value] })),
 		{ value: NONE, label: 'Neověřeno' }
 	];
-	const channelOptions = [
-		...CHANNELS.map((value) => ({ value, label: CHANNEL_LABELS[value] })),
-		{ value: NONE, label: 'Bez kanálu' }
-	];
 	const districtOptions = $derived(
 		REGIONS.filter((r) => !form.regionCode.filter((c) => c !== NONE).length || form.regionCode.includes(r.code))
 			.flatMap((r) => r.districts.map((d) => ({ value: d.code, label: d.name })))
@@ -126,18 +133,8 @@
 	);
 	const cohortOptions = $derived([
 		...(options?.cohorts ?? []).map((c) => ({ value: String(c.id), label: c.code })),
-		{ value: NONE, label: 'Bez dávky' }
+		{ value: NONE, label: 'Nikdy ve várce' }
 	]);
-	const repOptions = $derived([
-		...(options?.reps ?? []).map((r) => ({ value: String(r.id), label: r.active ? r.name : `${r.name} (neaktivní)` })),
-		{ value: NONE, label: 'Bez OZ' }
-	]);
-	const loginOptions = $derived(
-		(options?.holderLogins ?? []).map((h) => ({
-			value: h.holder_login,
-			label: `${h.holder_login} · ${HOLDER_LABELS[h.holder_type as HolderType] ?? h.holder_type} (${formatNumber(h.count)})`
-		}))
-	);
 
 	// IČO and name are always shown and stay in view. The other columns can be switched on and
 	// off; the default set fits a laptop screen, everything else is in the detail and the export.
@@ -147,18 +144,18 @@
 	];
 	const OPTIONAL_COLUMNS: (Column<Row> & { on: boolean })[] = [
 		{ key: 'state', label: 'Stav', sortable: true, on: true },
-		{ key: 'holder_type', label: 'Držitel', sortable: true, on: true },
-		{ key: 'sales_rep_name', label: 'Přiřazený OZ', on: false },
-		{ key: 'ownership_ends_on', label: 'Konec vlastnictví', sortable: true, on: true },
-		{ key: 'return_on', label: 'Návrat', sortable: true, on: true },
-		{ key: 'quarantine_until', label: 'Karanténa do', sortable: true, on: true },
 		{ key: 'primary_phone', label: 'Telefon', on: true },
-		{ key: 'operators', label: 'Operátor', on: false },
-		{ key: 'cohort_code', label: 'Dávka', on: false },
+		{ key: 'operators', label: 'Operátor', on: true },
+		{ key: 'cohort_code', label: 'Poslední várka', on: true },
+		{ key: 'ownership_ends_on', label: 'Konec ochrany', sortable: true, on: true },
+		{ key: 'region_name', label: 'Kraj', sortable: true, on: true },
+		{ key: 'district_name', label: 'Okres', sortable: true, on: false },
+		{ key: 'holder_type', label: 'Držitel', sortable: true, on: false },
+		{ key: 'sales_rep_name', label: 'Přiřazený OZ', on: false },
+		{ key: 'return_on', label: 'Návrat', sortable: true, on: false },
+		{ key: 'quarantine_until', label: 'Karanténa do', sortable: true, on: false },
 		{ key: 'channel', label: 'Kanál', sortable: true, on: false },
-		{ key: 'rounds_count', label: 'Kol', sortable: true, align: 'right', on: false },
-		{ key: 'region_name', label: 'Kraj', sortable: true, on: false },
-		{ key: 'district_name', label: 'Okres', sortable: true, on: false }
+		{ key: 'rounds_count', label: 'Kol', sortable: true, align: 'right', on: false }
 	];
 	const columnOptions = OPTIONAL_COLUMNS.map((c) => ({ value: c.key, label: c.label }));
 	let shownColumns = $state<string[]>(OPTIONAL_COLUMNS.filter((c) => c.on).map((c) => c.key));
@@ -194,6 +191,7 @@
 			// Do not overwrite what the user is typing with the state we navigated to ourselves.
 			if (query !== lastNavigated) {
 				form = fromUrl;
+				naceText = fromUrl.nace.join(', ');
 				if (countActive(fromUrl, MORE_FILTER_KEYS) > 0) showMore = true;
 			}
 			lastNavigated = query;
@@ -266,6 +264,43 @@
 		fresh.sortDir = form.sortDir;
 		form = fresh;
 		apply();
+	}
+
+	function onNaceChange() {
+		form.nace = [...new Set(naceText.split(/[\s,;]+/).map((v) => v.trim().toUpperCase()).filter((v) => /^[0-9A-Z]{1,6}$/.test(v)))];
+		naceText = form.nace.join(', ');
+		apply();
+	}
+
+	function openBatch() {
+		const d = new Date();
+		batchName = `Várka ${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
+		batchNote = '';
+		batchError = null;
+		batchOpen = true;
+	}
+
+	async function createBatch() {
+		batchBusy = true;
+		batchError = null;
+		try {
+			const { search, filter } = toApiArgs(form);
+			const res = await call<{ id: number; added: number; skipped: number }>('cohorts.createFromFilter', {
+				name: batchName,
+				note: batchNote,
+				search,
+				filter
+			});
+			batchOpen = false;
+			toast.success(
+				`Várka je sestavená: ${formatNumber(res.added)} IČO${res.skipped ? `, ${formatNumber(res.skipped)} vynecháno (jsou ve várce, na ochraně nebo neaktivní)` : ''}.`
+			);
+			goto(`/davky/${res.id}`);
+		} catch (e) {
+			batchError = e instanceof Error ? e.message : 'Várku se nepodařilo založit.';
+		} finally {
+			batchBusy = false;
+		}
 	}
 
 	function onRegionChange() {
@@ -355,6 +390,9 @@
 			<Button variant="secondary" onclick={() => (exportOpen = true)} disabled={!result || result.total === 0}>
 				<Download size={18} /> Export do Excelu
 			</Button>
+			<Button onclick={openBatch} disabled={!result || result.total === 0}>
+				<Layers size={18} /> Vytvořit várku z výběru
+			</Button>
 		</div>
 	</div>
 
@@ -379,7 +417,8 @@
 			</label>
 			<MultiSelect variant="chip" label="Stav" options={stateOptions} bind:value={form.state} onchange={() => apply()} />
 			<MultiSelect variant="chip" label="Typ subjektu" options={subjectOptions} bind:value={form.subjectType} onchange={() => apply()} />
-			<MultiSelect variant="chip" label="Držitel" options={holderOptions} bind:value={form.holderType} onchange={() => apply()} />
+			<MultiSelect variant="chip" label="Kraj" options={regionOptions} bind:value={form.regionCode} onchange={onRegionChange} />
+			<MultiSelect variant="chip" label="Operátor" options={operatorOptions} bind:value={form.operator} onchange={() => apply()} />
 			<Button variant="secondary" aria-expanded={showMore} aria-controls="more-filters" onclick={() => (showMore = !showMore)}>
 				<SlidersHorizontal size={18} />
 				{showMore ? 'Méně filtrů' : 'Další filtry'}{#if moreCount}<span class="badge">{moreCount}</span>{/if}
@@ -389,39 +428,53 @@
 
 		{#if showMore}
 			<div class="more glass" id="more-filters">
-				<Select
-					label="Login držitele"
-					placeholder="Vše"
-					options={loginOptions}
-					bind:value={form.holderLogin}
+				<MultiSelect label="Okres" options={districtOptions} searchable bind:value={form.districtCode} onchange={() => apply()} />
+				<MultiSelect label="Várka" options={cohortOptions} searchable bind:value={form.cohortId} onchange={() => apply()} />
+				<MultiSelect
+					label="Výsledek robota"
+					options={[
+						{ value: 'owned', label: 'ANO (na ochranném userovi)' },
+						{ value: 'other_owner', label: 'NE (jiný partner)' },
+						{ value: 'missing_in_siebel', label: 'Doplnit do Siebelu' },
+						{ value: NONE, label: 'Bez odpovědi' }
+					]}
+					bind:value={form.robotOutcome}
 					onchange={() => apply()}
 				/>
-				<MultiSelect label="Přiřazený OZ" options={repOptions} bind:value={form.salesRepId} onchange={() => apply()} />
-				<MultiSelect label="Dávka" options={cohortOptions} bind:value={form.cohortId} onchange={() => apply()} />
-				<MultiSelect label="Kanál" options={channelOptions} bind:value={form.channel} onchange={() => apply()} />
-				<MultiSelect label="Kraj" options={regionOptions} bind:value={form.regionCode} onchange={onRegionChange} />
-				<MultiSelect label="Okres" options={districtOptions} searchable bind:value={form.districtCode} onchange={() => apply()} />
-				<MultiSelect label="Operátor" options={operatorOptions} bind:value={form.operator} onchange={() => apply()} />
+				<Select
+					label="Poslední várka"
+					placeholder="Kdykoli"
+					options={[
+						{ value: 'never', label: 'Nikdy neposláno robotovi' },
+						{ value: 'older', label: 'Neposláno posledních N dní' }
+					]}
+					bind:value={form.lastBatch}
+					onchange={() => apply()}
+				/>
+				{#if form.lastBatch === 'older'}
+					<Field label="Počet dní" type="number" min="1" max="3650" placeholder="90" bind:value={form.lastBatchDays} onchange={() => apply()} />
+				{/if}
+				<div class="range" role="group" aria-label="Rok založení">
+					<span class="range-label">Rok založení (ARES)</span>
+					<Field label="Rok založení: od" hideLabel placeholder="od" type="number" min="1800" max="2200" bind:value={form.foundedFrom} onchange={() => apply()} />
+					<Field label="Rok založení: do" hideLabel placeholder="do" type="number" min="1800" max="2200" bind:value={form.foundedTo} onchange={() => apply()} />
+				</div>
+				<Field
+					label="Obor (CZ-NACE)"
+					placeholder="např. 47, 6201"
+					hint="Začátky kódů oddělené čárkou"
+					bind:value={naceText}
+					onchange={onNaceChange}
+				/>
 				<Select
 					label="Platnost IČO"
 					placeholder="Vše"
 					options={[
-						{ value: 'yes', label: 'Platné' },
-						{ value: 'no', label: 'Neplatné' },
+						{ value: 'yes', label: 'Aktivní v ARES' },
+						{ value: 'no', label: 'Neaktivní v ARES' },
 						{ value: 'unknown', label: 'Neověřeno' }
 					]}
 					bind:value={form.icoValid}
-					onchange={() => apply()}
-				/>
-				<MultiSelect
-					label="Výsledek robota"
-					options={[
-						{ value: 'owned', label: 'Převzato (jsme vlastníkem)' },
-						{ value: 'other_owner', label: 'Nepuštěno (jiný vlastník)' },
-						{ value: 'missing_in_siebel', label: 'Není v Siebelu' },
-						{ value: NONE, label: 'Bez odpovědi' }
-					]}
-					bind:value={form.robotOutcome}
 					onchange={() => apply()}
 				/>
 				<Select
@@ -434,66 +487,21 @@
 					bind:value={form.hasPhone}
 					onchange={() => apply()}
 				/>
-				<MultiSelect
-					label="Nikdy neověřeno"
-					options={[
-						{ value: 'state', label: 'Stav a vlastnictví' },
-						{ value: 'phone', label: 'Telefon (operátor)' },
-						{ value: 'ico', label: 'Platnost IČO' }
-					]}
-					bind:value={form.unverified}
-					onchange={() => apply()}
-				/>
-				<div class="range" role="group" aria-label="Stav ověřen">
-					<span class="range-label">Stav ověřen</span>
-					<DateInput label="Stav ověřen: od" hideLabel placeholder="od" bind:value={form.stateVerifiedFrom} onchange={() => apply()} />
-					<DateInput label="Stav ověřen: do" hideLabel placeholder="do" bind:value={form.stateVerifiedTo} onchange={() => apply()} />
-				</div>
-				<div class="range" role="group" aria-label="Vlastnictví od">
-					<span class="range-label">Vlastnictví od</span>
-					<DateInput label="Vlastnictví od: od" hideLabel placeholder="od" bind:value={form.ownedFromFrom} onchange={() => apply()} />
-					<DateInput label="Vlastnictví od: do" hideLabel placeholder="do" bind:value={form.ownedFromTo} onchange={() => apply()} />
-				</div>
-				<div class="range" role="group" aria-label="Konec vlastnictví">
-					<span class="range-label">Konec vlastnictví</span>
-					<DateInput label="Konec vlastnictví: od" hideLabel placeholder="od" bind:value={form.ownershipEndsFrom} onchange={() => apply()} />
-					<DateInput label="Konec vlastnictví: do" hideLabel placeholder="do" bind:value={form.ownershipEndsTo} onchange={() => apply()} />
-				</div>
-				<div class="range" role="group" aria-label="Datum návratu">
-					<span class="range-label">Datum návratu</span>
-					<DateInput label="Datum návratu: od" hideLabel placeholder="od" bind:value={form.returnOnFrom} onchange={() => apply()} />
-					<DateInput label="Datum návratu: do" hideLabel placeholder="do" bind:value={form.returnOnTo} onchange={() => apply()} />
-				</div>
-				<div class="range" role="group" aria-label="Karanténa do">
-					<span class="range-label">Karanténa do</span>
-					<DateInput label="Karanténa do: od" hideLabel placeholder="od" bind:value={form.quarantineUntilFrom} onchange={() => apply()} />
-					<DateInput label="Karanténa do: do" hideLabel placeholder="do" bind:value={form.quarantineUntilTo} onchange={() => apply()} />
-				</div>
 				<div class="range" role="group" aria-label="IČO ověřeno v ARES">
 					<span class="range-label">IČO ověřeno (ARES)</span>
 					<DateInput label="IČO ověřeno: od" hideLabel placeholder="od" bind:value={form.icoVerifiedFrom} onchange={() => apply()} />
 					<DateInput label="IČO ověřeno: do" hideLabel placeholder="do" bind:value={form.icoVerifiedTo} onchange={() => apply()} />
 				</div>
 				<div class="range" role="group" aria-label="Telefon ověřen">
-					<span class="range-label">Telefon ověřen (operátor)</span>
+					<span class="range-label">Operátor ověřen</span>
 					<DateInput label="Operátor ověřen: od" hideLabel placeholder="od" bind:value={form.operatorVerifiedFrom} onchange={() => apply()} />
 					<DateInput label="Operátor ověřen: do" hideLabel placeholder="do" bind:value={form.operatorVerifiedTo} onchange={() => apply()} />
 				</div>
-				<div class="range" role="group" aria-label="Počet kol">
-					<span class="range-label">Počet kol</span>
-					<Field label="Počet kol: od" hideLabel placeholder="od" type="number" min="0" max="99" bind:value={form.roundsMin} onchange={() => apply()} />
-					<Field label="Počet kol: do" hideLabel placeholder="do" type="number" min="0" max="99" bind:value={form.roundsMax} onchange={() => apply()} />
+				<div class="range" role="group" aria-label="Konec ochrany">
+					<span class="range-label">Konec ochrany</span>
+					<DateInput label="Konec ochrany: od" hideLabel placeholder="od" bind:value={form.ownershipEndsFrom} onchange={() => apply()} />
+					<DateInput label="Konec ochrany: do" hideLabel placeholder="do" bind:value={form.ownershipEndsTo} onchange={() => apply()} />
 				</div>
-				<Select
-					label="Trvalé vyřazení"
-					placeholder="Vše"
-					options={[
-						{ value: 'yes', label: 'Jen trvale vyřazená' },
-						{ value: 'no', label: 'Bez trvale vyřazených' }
-					]}
-					bind:value={form.neverReturn}
-					onchange={() => apply()}
-				/>
 				<p class="format-hint text-muted">Data se zadávají ve tvaru DD. MM. RRRR.</p>
 			</div>
 		{/if}
@@ -611,7 +619,31 @@
 	onConfirm={runExport}
 />
 
+<Dialog bind:open={batchOpen} title="Vytvořit várku z výběru" busy={batchBusy}>
+	<div class="batch-form">
+		<p>
+			Do várky půjde <strong class="num">{formatNumber(result?.total ?? 0)}</strong> IČO {activeCount ? 'podle aktuálního filtru' : '(celá databáze)'}.
+			IČO, která už čekají na robota, jsou na ochranném userovi nebo jsou neaktivní, se vynechají.
+		</p>
+		<p class="text-muted">Várka se jen sestaví. Stav IČO se změní až po stažení souboru pro robota a potvrzení odeslání.</p>
+		<Field label="Název várky" bind:value={batchName} maxlength={80} />
+		<Field label="Poznámka" optional multiline rows={2} bind:value={batchNote} maxlength={500} />
+		{#if batchError}<p class="error" role="alert">{batchError}</p>{/if}
+	</div>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (batchOpen = false)} disabled={batchBusy}>Zrušit</Button>
+		<Button onclick={createBatch} loading={batchBusy} disabled={!batchName.trim()}>{batchBusy ? 'Sestavuji…' : 'Sestavit várku'}</Button>
+	{/snippet}
+</Dialog>
+
 <style>
+	.batch-form {
+		display: grid;
+		gap: var(--space-3);
+	}
+	.batch-form .error {
+		color: var(--danger, #b42318);
+	}
 	/* The page fills the window: head and toolbar stay, the rows scroll inside the table plate and
 	   the detail inside its sheet. */
 	.list-page {

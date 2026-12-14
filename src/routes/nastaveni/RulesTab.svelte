@@ -22,6 +22,9 @@
 	let drafts = $state<Record<string, Draft>>({});
 	let search = $state('');
 	let onlyChanged = $state(false);
+	/** Groups of the simple model (14. 12. 2026); the rest belongs to the earlier process and stays hidden. */
+	const CURRENT_GROUPS = ['batch', 'import', 'ownership', 'ares', 'checkmobi', 'list'];
+	let showOlder = $state(false);
 
 	// Pending confirm: what will be written for which setting.
 	let pending = $state<{ item: SettingItem; kind: 'update' | 'reset'; value: unknown } | null>(null);
@@ -36,6 +39,8 @@
 	const visible = $derived.by(() => {
 		const q = norm(search.trim());
 		return (groups ?? [])
+			.filter((g) => showOlder || CURRENT_GROUPS.includes(g.key))
+			.sort((a, b) => order(a.key) - order(b.key))
 			.map((g) => ({
 				...g,
 				items: g.items.filter(
@@ -46,6 +51,10 @@
 			}))
 			.filter((g) => g.items.length > 0);
 	});
+	function order(key: string): number {
+		const i = CURRENT_GROUPS.indexOf(key);
+		return i < 0 ? CURRENT_GROUPS.length : i;
+	}
 	const changedCount = $derived((groups ?? []).reduce((n, g) => n + g.items.filter((i) => !i.isDefault).length, 0));
 
 	function parsed(item: SettingItem): Parsed {
@@ -121,6 +130,10 @@
 		<label class="filter-check">
 			<input type="checkbox" bind:checked={onlyChanged} />
 			<span>Jen změněná oproti výchozímu ({changedCount})</span>
+		</label>
+		<label class="filter-check">
+			<input type="checkbox" bind:checked={showOlder} />
+			<span>Zobrazit i nastavení dřívějšího postupu</span>
 		</label>
 	</div>
 

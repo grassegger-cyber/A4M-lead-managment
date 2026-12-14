@@ -49,6 +49,9 @@ export function supabaseVerifier(supabaseUrl: string, anonKey: string, doFetch: 
 	};
 }
 
+/** Secrets of outside services a method may read (Supabase → Edge Functions → Secrets). */
+const SERVICE_SECRETS = new Set(['CHECKMOBI_API_KEY']);
+
 export function createCloudHandler(options: CloudOptions): (request: Request) => Promise<Response> {
 	const env = (name: string): string => {
 		const value = options.env(name);
@@ -65,7 +68,13 @@ export function createCloudHandler(options: CloudOptions): (request: Request) =>
 				verifyToken: supabaseVerifier(env('SUPABASE_URL'), env('SUPABASE_ANON_KEY'), options.fetch ?? fetch),
 				allowedEmails: new Set([...list(env('ALLOWED_EMAILS'))].map((email) => email.toLowerCase())),
 				allowedOrigins: list(env('ALLOWED_ORIGINS')),
-				region: options.env('SB_REGION') ?? null
+				region: options.env('SB_REGION') ?? null,
+				services: {
+					fetch: options.fetch ?? ((...args) => fetch(...args)),
+					// Only the secrets the methods need are handed out, never the database or login keys.
+					secret: (name) => (SERVICE_SECRETS.has(name) ? options.env(name) : undefined),
+					sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+				}
 			});
 		} catch (e) {
 			console.error('[api] configuration:', e instanceof Error ? e.message : e);

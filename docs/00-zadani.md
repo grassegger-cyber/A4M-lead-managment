@@ -263,3 +263,24 @@ Tento oddíl doplňuje text výše, který zůstává beze změny. Kde se od ně
    - IČO založené ručně v Siebelu je buď na OZ, nebo na Thomasovi; vlastník se u něj neeviduje a lhůta neběží. Otevřené: stav, ve kterém takové IČO je (návrh: nový stav „Založeno v Siebelu“).
    - Neaktivní IČO nejde obchodovat, nic dalšího se s ním neděje (stav `neaktivni_ico`). Otevřené: jakým statusem se vrací v souboru pro robota.
    - „Neuvolní se“ = výsledek NE od robota. Tato IČO nejsou na superuseru, do souboru statusů nepatří.
+
+### Změny z 14. 12. 2026 (rozhodnutí Thomase): jednoduchý model várek
+
+Thomas zadal postup znovu „od čisté louky“; ze starého řešení zůstává import a ostrá databáze. Kde se následující body liší od textu výše, platí tyto.
+
+1. **Kmen.** Asi 90 000 IČO (FO i PO). U každého IČO se ověřuje v ARES, jestli je aktivní, a ukládá obor (CZ-NACE z ARES; srozumitelnější názvy oborů pro laika později), rok založení, kraj a okres. U telefonu se zjišťuje operátor přes CheckMobi (zajímavá jsou jen čísla mimo Vodafone) a eviduje se historie operátora. U každého čísla jde zapsat jméno a funkci kontaktní osoby.
+2. **Várka** (dřív dávka) se sestaví v seznamu IČO filtrem („Vytvořit várku z výběru“). Rozpracovaná várka: ověření v ARES, ověření operátora (CheckMobi z aplikace po potvrzení Thomase, cena není podstatná), vyřazení neaktivních, s Vodafonem a bez telefonu, stažení souboru pro robota. Stav IČO se změní až potvrzením odeslání robotovi (stav „Ve várce – čeká na robota“).
+3. **Soubor pro robota** má stejný název a formát jako vzor Thomase (`newRequests_Potencial_nerozpoznane.xlsx`, list, záhlaví, šířky sloupců, login `KAJZARJ2`). Název, list a login jsou v nastavení (skupina Várky). Vzor sám v repozitáři není. Štítek citlivosti Vodafonu (vlastnosti MSIP) se do souboru nedává; pokud by ho robot vyžadoval, doplní se.
+4. **Výsledek robota** (sloupec RESULT, obvykle do 4 dnů) se nahraje přes Import k várce a zadá se den, kdy se vrátil:
+   - ANO → stav „Na ochranném userovi“ (`superuser`, user `KAJZARJ2`) na 30 dní od toho dne, jednou jde prodloužit o dalších 30. Se všemi IČO s ANO se pracuje.
+   - NE → stav „Robot – NE“ (`robot_ne`) s datem; jen se eviduje, žádný e-mail ani přeblokace se neposílá.
+   - ANO – doplň do Siebelu → stav „Doplnit do Siebelu“ (`neni_v_siebelu`). IČO si v Siebelu zakládá každý OZ na svého usera; co je a není založené a na kom, se po čase zkontroluje agentem v Siebelu (skill).
+5. **Odebrání z ochrany:** že nám IČO vzali, se Thomas dozví e-mailem a označí to u konkrétního IČO ve várce (den a poznámka, stav „Odebráno z ochrany“).
+6. **Soubor statusů** se posílá před koncem ochrany s rezervou 5 dnů: IČO se statusem (Dovoláno – zájem / nezájem / izolace, Nedovoláno) dostane ten status, ostatní „Prodloužit o 30 dnů“ (jen jednou). Po potvrzení odeslání se IČO se statusem vrátí (stav „Vráceno se statusem“). Status je status leadu, případně status prohry obchodního případu.
+7. **Lhůty** hlídá jen aplikace (přehled Várky, „Co je potřeba udělat“), e-maily se neposílají.
+8. **Raynet:** jen porovnat a informace přenést do aplikace, v Raynetu nic nezakládat. Formát leadů pro Raynet dodá Thomas později.
+9. Limit loginu se drží 250 FO / 250 PO, víc zatím nevíme. Další uživatelé aplikace přijdou později.
+10. Ručně jde stav IČO nastavit jen mimo várku (V databázi, Robot – NE, Doplnit do Siebelu, Odebráno z ochrany, Vráceno se statusem, Neaktivní IČO), vždy s poznámkou do historie.
+11. Commit a push bez ptaní (Thomas 14. 12. 2026: „v pohodě všechny pushuj“).
+
+Později (nestaví se teď): soubor leadů pro Raynet, kontrola založení v Siebelu agentem, porovnání s Raynetem, hledání telefonů, reporty.

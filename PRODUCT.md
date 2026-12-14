@@ -23,7 +23,7 @@ Raynet zůstává pravdou o práci s klientem (leady a jejich fáze, obchodní p
 ## Operating Context
 
 - Kmen asi 90 000 IČO, přítok 3 000–4 500 nových IČO měsíčně, na superuseru 4 000–6 000 současně, 8–12 OZ.
-- Dávka (kohorta) žije 60 dní na superuseru: den 25 prodloužení, den 30 checkpoint 1, den 50 checkpoint 2 (semafor zelená / oranžová / červená), den 53 termín rozhodnutí oranžových, den 55–58 rozhodnutí provedena, den 60 deadline.
+- Várka (od 14. 12. 2026 jednoduchý model): sestaví se filtrem, ověří v ARES a CheckMobi, jde k robotovi (odpověď asi do 4 dnů), IČO s ANO jsou 30 dní na ochranném userovi `KAJZARJ2`, jednou jde prodloužit o 30; soubor statusů se posílá 5 dnů před koncem ochrany. Semafor a checkpointy z dřívějšího návrhu se nestaví.
 - Robota Vodafonu ani Siebel (Citrix) aplikace neovládá: připraví soubor, Thomas ho nahraje ručně a v aplikaci potvrdí.
 - Limity: superuser 10 000 (trvale 6 000), login OZ 250 FO a 250 PO, varování od 90 %.
 

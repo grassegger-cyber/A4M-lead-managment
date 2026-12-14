@@ -14,6 +14,11 @@ export function localHandler(origins: string[]): (request: Request) => Promise<R
 		getDb: () => (db ??= openDb({ dir: process.env.DEV_DATA_DIR || 'memory' })),
 		verifyToken: async (token) => (token === 'local-dev' ? USER : null),
 		allowedEmails: new Set([USER.email]),
-		allowedOrigins: new Set(origins)
+		allowedOrigins: new Set(origins),
+		services: {
+			fetch: (...args) => fetch(...args),
+			secret: (name) => (name === 'CHECKMOBI_API_KEY' ? process.env.CHECKMOBI_API_KEY : undefined),
+			sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+		}
 	});
 }
