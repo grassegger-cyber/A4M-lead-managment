@@ -12,6 +12,7 @@
 	import { formatNumber, formatPercent } from '$lib/format';
 	import { REGIONS } from '$lib/regions';
 	import { CZ_MAP, CZ_MAP_VIEWBOX } from '$lib/cz-map';
+	import { CZ_DISTRICTS, CZ_DISTRICTS_VIEWBOX } from '$lib/cz-districts-map';
 	import Button from '$lib/components/Button.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { toast } from '$lib/components/toasts.svelte';
@@ -181,6 +182,18 @@
 			.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'cs'));
 	});
 	const pickedName = $derived(REGIONS.find((r) => r.code === pickedRegion)?.name ?? '');
+	const maxDistrictShare = $derived(Math.max(0, ...districtRows.map((d) => d.share)));
+	const districtByCode = $derived(new Map(districtRows.map((d) => [d.code, d])));
+	function districtFill(code: string): string {
+		const d = districtByCode.get(code);
+		// A district outside the picked region stays in the background.
+		if (!d) return '#f3f5f8';
+		if (!maxDistrictShare || !d.share) return '#eceff4';
+		return SCALE[Math.min(SCALE.length - 1, Math.floor((d.share / maxDistrictShare) * SCALE.length - 1e-9))];
+	}
+	let hoveredDistrict = $state<string | null>(null);
+	const hoveredRow = $derived(hoveredDistrict ? districtByCode.get(hoveredDistrict) : undefined);
+	const districtRegion = new Map(REGIONS.flatMap((r) => r.districts.map((d) => [d.code, r.code] as const)));
 
 	function pickRegion(code: string) {
 		level = 'districts';
@@ -309,6 +322,7 @@
 				<p class="text-muted later">Kolik IČO jsme už kontaktovali (historie z Raynetu) přibude po napojení Raynetu.</p>
 			</section>
 
+			<div class="side">
 			<section class="panel panel-pad" aria-labelledby="age-h">
 				<h2 id="age-h">Stáří IČO podle roku vzniku</h2>
 				{#if age}
@@ -330,7 +344,6 @@
 					<p class="text-muted">Rok vzniku zatím neznáme u žádného IČO. Doplní ho ověření v ARES.</p>
 				{/if}
 			</section>
-		</div>
 
 		<section class="panel panel-pad" aria-labelledby="map-h">
 			<div class="map-head">
@@ -346,28 +359,52 @@
 			</p>
 			<div class="map-wrap">
 				<figure class="map">
-					<svg viewBox={CZ_MAP_VIEWBOX} role="img" aria-label="Mapa krajů podbarvená podle podílu IČO">
-						{#each regionRows.slice().sort((a, b) => (a.code === '19' ? 1 : b.code === '19' ? -1 : 0)) as r (r.code)}
-							{#if CZ_MAP[r.code]}
+					{#if level === 'regions'}
+						<svg viewBox={CZ_MAP_VIEWBOX} role="img" aria-label="Mapa krajů podbarvená podle podílu IČO">
+							{#each regionRows.slice().sort((a, b) => (a.code === '19' ? 1 : b.code === '19' ? -1 : 0)) as r (r.code)}
+								{#if CZ_MAP[r.code]}
+									<path
+										d={CZ_MAP[r.code].d}
+										fill={fill(r.share)}
+										fill-rule="evenodd"
+										class:hover={hovered === r.code}
+											role="button"
+										tabindex="-1"
+										aria-label="{r.name}: okresy"
+										onclick={() => pickRegion(r.code)}
+										onkeydown={(e) => e.key === 'Enter' && pickRegion(r.code)}
+										onmouseenter={() => (hovered = r.code)}
+										onmouseleave={() => (hovered = null)}
+									>
+										<title>{r.name}: {formatNumber(r.count)} IČO, {formatPercent(r.share, 1)}</title>
+									</path>
+								{/if}
+							{/each}
+						</svg>
+					{:else}
+						<svg viewBox={CZ_DISTRICTS_VIEWBOX} role="img" aria-label="Mapa okresů podbarvená podle podílu IČO">
+							{#each Object.entries(CZ_DISTRICTS) as [code, d] (code)}
+								{@const row = districtByCode.get(code)}
 								<path
-									d={CZ_MAP[r.code].d}
-									fill={fill(r.share)}
+									{d}
+									fill={districtFill(code)}
 									fill-rule="evenodd"
-									class:hover={hovered === r.code}
-									class:picked={level === 'districts' && pickedRegion === r.code}
+									class="district"
+									class:hover={hoveredDistrict === code}
+									class:dim={!row}
 									role="button"
 									tabindex="-1"
-									aria-label="{r.name}: okresy"
-									onclick={() => pickRegion(r.code)}
-									onkeydown={(e) => e.key === 'Enter' && pickRegion(r.code)}
-									onmouseenter={() => (hovered = r.code)}
-									onmouseleave={() => (hovered = null)}
+									aria-label={row?.name ?? 'Okres mimo vybraný kraj'}
+									onclick={() => pickRegion(districtRegion.get(code) ?? '')}
+									onkeydown={(e) => e.key === 'Enter' && pickRegion(districtRegion.get(code) ?? '')}
+									onmouseenter={() => (hoveredDistrict = code)}
+									onmouseleave={() => (hoveredDistrict = null)}
 								>
-									<title>{r.name}: {formatNumber(r.count)} IČO, {formatPercent(r.share, 1)}</title>
+									{#if row}<title>{row.name}: {formatNumber(row.count)} IČO, {formatPercent(row.share, 1)}</title>{/if}
 								</path>
-							{/if}
-						{/each}
-					</svg>
+							{/each}
+						</svg>
+					{/if}
 					<figcaption class="legend">
 						<span>méně</span>
 						{#each SCALE as c (c)}<span class="swatch" style:background={c}></span>{/each}
@@ -397,11 +434,14 @@
 				{:else}
 					<div class="districts">
 						<p class="picked-line">
-							{#if pickedRegion}
+							{#if hoveredRow}
+								<strong>{hoveredRow.name}</strong>
+								<span class="num">{formatNumber(hoveredRow.count)} IČO · {formatPercent(hoveredRow.share, 1)}</span>
+							{:else if pickedRegion}
 								Okresy kraje <strong>{pickedName}</strong>
 								<Button variant="ghost" onclick={() => (pickedRegion = null)}>Všechny okresy</Button>
 							{:else}
-								<span class="text-muted">Všechny okresy. Kliknutím na kraj v mapě zobrazíte jen jeho okresy.</span>
+								<span class="text-muted">Kliknutím na okres v mapě zobrazíte jen okresy jeho kraje.</span>
 							{/if}
 						</p>
 						<div class="districts-scroll">
@@ -409,8 +449,8 @@
 								<thead><tr><th>Okres</th>{#if !pickedRegion}<th>Kraj</th>{/if}<th class="r">IČO</th><th class="r">Podíl</th></tr></thead>
 								<tbody>
 									{#each districtRows as d (d.code)}
-										<tr>
-											<td>{d.name}</td>
+										<tr class:hover={hoveredDistrict === d.code} onmouseenter={() => (hoveredDistrict = d.code)} onmouseleave={() => (hoveredDistrict = null)}>
+											<td><span class="swatch" style:background={districtFill(d.code)}></span>{d.name}</td>
 											{#if !pickedRegion}<td class="text-muted">{d.region}</td>{/if}
 											<td class="r num">{formatNumber(d.count)}</td>
 											<td class="r num">{formatPercent(d.share, 1)}</td>
@@ -423,6 +463,8 @@
 				{/if}
 			</div>
 		</section>
+			</div>
+		</div>
 	{/if}
 </div>
 
@@ -445,11 +487,21 @@
 		margin-top: var(--space-1);
 		max-width: 75ch;
 	}
+	/* The page keeps a readable width on a wide screen: the numbers in a column of their own, the
+	   chart and the map beside it. */
+	.page {
+		max-width: 1560px;
+	}
 	.grid {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		grid-template-columns: minmax(360px, 460px) minmax(0, 1fr);
 		gap: var(--space-4);
 		align-items: start;
+	}
+	.side {
+		display: grid;
+		gap: var(--space-4);
+		min-width: 0;
 	}
 	@media (max-width: 1100px) {
 		.grid {
@@ -522,7 +574,7 @@
 		list-style: none;
 		margin: var(--space-4) 0 0;
 		padding: 0;
-		height: 260px;
+		height: 220px;
 		display: grid;
 		grid-template-columns: repeat(var(--n), minmax(0, 1fr));
 		gap: 4px;
@@ -562,14 +614,17 @@
 	}
 	.map-wrap {
 		display: grid;
-		grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+		grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
 		gap: var(--space-5);
 		align-items: start;
 		margin-top: var(--space-3);
 	}
-	@media (max-width: 1000px) {
+	@media (max-width: 1500px) {
 		.map-wrap {
 			grid-template-columns: minmax(0, 1fr);
+		}
+		.map {
+			max-width: 640px;
 		}
 	}
 	.map {
@@ -615,6 +670,7 @@
 		box-shadow: inset 0 0 0 1px var(--line);
 	}
 	.rules {
+		padding-left: var(--plate-pad-x);
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -646,9 +702,15 @@
 	.map path {
 		cursor: pointer;
 	}
-	.map path.picked {
+	.map path.district {
+		stroke-width: 1.5;
+	}
+	.map path.district.hover {
 		stroke: var(--accent);
 		stroke-width: 4;
+	}
+	.map path.dim {
+		cursor: pointer;
 	}
 	.regions tr.pick {
 		cursor: pointer;
@@ -662,8 +724,14 @@
 		margin: 0 0 var(--space-2);
 	}
 	.districts-scroll {
-		max-height: 560px;
+		max-height: 440px;
 		overflow: auto;
+	}
+	.districts-scroll td {
+		white-space: nowrap;
+	}
+	.districts-scroll tr.hover td {
+		background: rgba(35, 58, 99, 0.08);
 	}
 	.regions th {
 		text-align: left;

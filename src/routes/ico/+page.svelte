@@ -13,6 +13,7 @@
 		CHANNEL_LABELS,
 		CURRENT_STATES,
 		HOLDER_LABELS,
+		MANUAL_STATES,
 		holderDetail,
 		OPERATORS,
 		OPERATOR_LABELS,
@@ -60,6 +61,7 @@
 		never_return: boolean;
 		rounds_count: number;
 		primary_phone: string | null;
+		phones: string[];
 		operators: string[];
 		phone_count: number;
 		state_verified_at: string | null;
@@ -84,7 +86,7 @@
 	const DETAIL_PARAM = 'detail';
 	/** Narrower than this the detail does not fit beside the list and opens as a page. */
 	const SPLIT_MIN_WIDTH = 1180;
-	const COLUMNS_STORAGE_KEY = 'ico-list-columns-v2';
+	const COLUMNS_STORAGE_KEY = 'ico-list-columns-v3';
 
 	let form = $state<ListState>(parseQuery(page.url.searchParams));
 	let result = $state<ListResult | null>(null);
@@ -101,9 +103,181 @@
 	let batchError = $state<string | null>(null);
 	let naceText = $state('');
 
+	// ---------- selection and bulk actions ----------
+	/** Most rows that may be ticked one by one (the server refuses more). */
+	const MAX_TICKED = 5000;
+	let ticked = $state<string[]>([]);
+	/** Everything that matches the filter is selected, not only the ticked rows. */
+	let allMatching = $state(false);
+	/** The export and the new batch take the selection (true) or the whole filter (false). */
+	let useSelection = $state(false);
+	let bulkProgress = $state<string | null>(null);
+	let bulkRunning = $state(false);
+	let stopBulk = false;
+	let stateOpen = $state(false);
+	let bulkState = $state('');
+	let bulkNote = $state('');
+	let aresOpen = $state(false);
+	let operatorOpen = $state(false);
+	let operatorScope = $state<'primary' | 'all'>('primary');
+	type OperatorCount = { due: number; pricePerLookup: number; currency: string; maxAgeDays: number };
+	let operatorCounts = $state<Record<'primary' | 'all', OperatorCount> | null>(null);
+	let operatorError = $state<string | null>(null);
+
+	const hasSelection = $derived(allMatching || ticked.length > 0);
+	const selectedCount = $derived(allMatching ? (result?.total ?? 0) : ticked.length);
+	const pageIcos = $derived((result?.rows ?? []).map((r) => r.ico));
+	const allOnPage = $derived(pageIcos.length > 0 && (allMatching || pageIcos.every((ico) => ticked.includes(ico))));
+	const manualStateOptions = MANUAL_STATES.map((value) => ({ value, label: STATE_LABELS[value] }));
+
+	function clearSelection() {
+		ticked = [];
+		allMatching = false;
+	}
+
+	function toggleRow(ico: string) {
+		if (allMatching) {
+			// Unticking one row of "everything": the selection becomes the rows of this page without it.
+			allMatching = false;
+			ticked = pageIcos.filter((i) => i !== ico);
+			return;
+		}
+		if (ticked.includes(ico)) ticked = ticked.filter((i) => i !== ico);
+		else if (ticked.length >= MAX_TICKED) toast.error(`Zaškrtnout jde nejvýše ${formatNumber(MAX_TICKED)} IČO. Použijte „Vybrat vše podle filtru“.`);
+		else ticked = [...ticked, ico];
+	}
+
+	function togglePage() {
+		if (allOnPage) {
+			allMatching = false;
+			ticked = ticked.filter((i) => !pageIcos.includes(i));
+		} else {
+			ticked = [...new Set([...ticked, ...pageIcos])].slice(0, MAX_TICKED);
+		}
+	}
+
+	/** What a bulk action works on: the ticked IČO, or the whole filter. */
+	function selectionArgs() {
+		return allMatching ? toApiArgs(form) : { search: '', filter: { icos: [...ticked] } };
+	}
+	/** What the export and the new batch work on. */
+	function targetArgs() {
+		return useSelection && hasSelection ? selectionArgs() : toApiArgs(form);
+	}
+	const targetCount = $derived(useSelection && hasSelection ? selectedCount : (result?.total ?? 0));
+	const targetText = $derived.by(() =>
+		useSelection && hasSelection ? (allMatching ? 'podle aktuálního filtru' : 'vybraných v seznamu') : activeCount ? 'podle aktuálního filtru' : '(celá databáze)'
+	);
+
+	async function runBulk(label: string, step: () => Promise<{ remaining: number; stop?: boolean }>, done: () => string) {
+		bulkRunning = true;
+		stopBulk = false;
+		bulkProgress = `${label}…`;
+		try {
+			for (;;) {
+				const r = await step();
+				bulkProgress = `${label}: zbývá ${formatNumber(r.remaining)}. Nechte stránku otevřenou.`;
+				if (!r.remaining || r.stop || stopBulk) break;
+			}
+			toast.success(done());
+		} catch (e) {
+			toast.error(`${e instanceof Error ? e.message : 'Akce se přerušila.'} ${done()}`);
+		} finally {
+			bulkRunning = false;
+			bulkProgress = null;
+			await load(form);
+		}
+	}
+
+	async function runBulkState() {
+		const args = selectionArgs();
+		const toState = bulkState;
+		const note = bulkNote.trim();
+		stateOpen = false;
+		let changed = 0;
+		let after = '';
+		await runBulk(
+			'Měním stav',
+			async () => {
+				const r = await call<{ changed: number; last: string; remaining: number }>('bulk.setState', { ...args, toState, note, after });
+				changed += r.changed;
+				after = r.last;
+				return r;
+			},
+			() => `Stav „${STATE_LABELS[toState as keyof typeof STATE_LABELS]}“ nastaven u ${formatNumber(changed)} IČO.`
+		);
+	}
+
+	async function runBulkAres() {
+		const args = selectionArgs();
+		let checked = 0;
+		let inactive = 0;
+		let after = '';
+		await runBulk(
+			'Ověřuji v ARES',
+			async () => {
+				const r = await call<{ checked: number; inactive: number; last: string; remaining: number }>('bulk.aresNext', { ...args, after });
+				checked += r.checked;
+				inactive += r.inactive;
+				after = r.last;
+				return r;
+			},
+			() => `ARES: ověřeno ${formatNumber(checked)} IČO, z toho neaktivních ${formatNumber(inactive)}.`
+		);
+	}
+
+	async function openOperator() {
+		operatorCounts = null;
+		operatorError = null;
+		operatorScope = 'primary';
+		operatorOpen = true;
+		try {
+			const args = selectionArgs();
+			const [primary, all] = await Promise.all([
+				call<OperatorCount>('bulk.operatorCount', { ...args, scope: 'primary' }),
+				call<OperatorCount>('bulk.operatorCount', { ...args, scope: 'all' })
+			]);
+			operatorCounts = { primary, all };
+		} catch (e) {
+			operatorError = e instanceof Error ? e.message : 'Počet čísel se nepodařilo zjistit.';
+		}
+	}
+
+	const price = (c: OperatorCount) =>
+		c.pricePerLookup ? `, odhad ${(c.due * c.pricePerLookup).toLocaleString('cs-CZ', { maximumFractionDigits: 2 })} ${c.currency}` : '';
+
+	async function runBulkOperator() {
+		const args = selectionArgs();
+		const scope = operatorScope;
+		operatorOpen = false;
+		let checked = 0;
+		let vodafone = 0;
+		let failed = 0;
+		let afterId = 0;
+		let stoppedWith: string | null = null;
+		await runBulk(
+			'Ověřuji operátora',
+			async () => {
+				const r = await call<{ checked: number; vodafone: number; failed: number; lastId: number; remaining: number; stopped: boolean; error: string | null }>(
+					'bulk.operatorNext',
+					{ ...args, scope, afterId }
+				);
+				checked += r.checked;
+				vodafone += r.vodafone;
+				failed += r.failed;
+				afterId = r.lastId;
+				if (r.stopped) stoppedWith = r.error ?? 'CheckMobi odmítl další dotazy';
+				return { remaining: r.remaining, stop: r.stopped };
+			},
+			() =>
+				`Operátor ověřen u ${formatNumber(checked)} čísel, Vodafone ${formatNumber(vodafone)}${failed ? `, nepovedlo se ${formatNumber(failed)}` : ''}${stoppedWith ? `. Zastaveno: ${stoppedWith}` : ''}.`
+		);
+	}
+
 	let controller: AbortController | null = null;
 	let lastNavigated: string | null = null;
 	let lastLoaded: string | null = null;
+	let lastFilterKey: string | null = null;
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const activeCount = $derived(countActive(form));
@@ -138,6 +312,7 @@
 
 	// IČO and name are always shown and stay in view. The other columns can be switched on and
 	// off; the default set fits a laptop screen, everything else is in the detail and the export.
+	const TICK_COLUMN: Column<Row> = { key: '_tick', label: 'Výběr', width: '52px', pin: true, customHead: true };
 	const FIXED_COLUMNS: Column<Row>[] = [
 		{ key: 'ico', label: 'IČO', sortable: true, width: '108px', pin: true },
 		{ key: 'name', label: 'Název', sortable: true, pin: true, grow: true }
@@ -145,6 +320,8 @@
 	const OPTIONAL_COLUMNS: (Column<Row> & { on: boolean })[] = [
 		{ key: 'state', label: 'Stav', sortable: true, on: true },
 		{ key: 'primary_phone', label: 'Telefon', on: true },
+		{ key: 'phone_2', label: 'Telefon 2', on: true },
+		{ key: 'phone_3', label: 'Telefon 3', on: true },
 		{ key: 'operators', label: 'Operátor', on: true },
 		{ key: 'cohort_code', label: 'Poslední várka', on: true },
 		{ key: 'ownership_ends_on', label: 'Konec ochrany', sortable: true, on: true },
@@ -161,6 +338,7 @@
 	let shownColumns = $state<string[]>(OPTIONAL_COLUMNS.filter((c) => c.on).map((c) => c.key));
 	// With the detail open the list keeps only what identifies the row.
 	const columns = $derived<Column<Row>[]>([
+		...(detailIco ? [] : [TICK_COLUMN]),
 		...FIXED_COLUMNS,
 		...OPTIONAL_COLUMNS.filter((c) => (detailIco ? c.key === 'state' : shownColumns.includes(c.key)))
 	]);
@@ -198,6 +376,12 @@
 			// Opening or closing the detail changes the URL too, but not the list.
 			if (query !== lastLoaded) {
 				lastLoaded = query;
+				// Another filter is another selection; paging and sorting keep it.
+				const filterKey = JSON.stringify([toApiArgs(fromUrl).search, toApiArgs(fromUrl).filter]);
+				if (filterKey !== lastFilterKey) {
+					if (lastFilterKey !== null) clearSelection();
+					lastFilterKey = filterKey;
+				}
 				load(fromUrl);
 			}
 			try {
@@ -284,7 +468,7 @@
 		batchBusy = true;
 		batchError = null;
 		try {
-			const { search, filter } = toApiArgs(form);
+			const { search, filter } = targetArgs();
 			const res = await call<{ id: number; added: number; skipped: number }>('cohorts.createFromFilter', {
 				name: batchName,
 				note: batchNote,
@@ -312,7 +496,7 @@
 
 	async function runExport() {
 		// Step 1 writes the audit row; the rows are handed out only for that logged export.
-		const args = toApiArgs(form);
+		const args = targetArgs();
 		const start = await call<{ exportId: number; filename: string; sheetName: string; columns: SheetColumn[] }>('companies.exportStart', args);
 		const rows: Record<string, unknown>[] = [];
 		let after = '';
@@ -387,11 +571,24 @@
 					onchange={saveColumns}
 				/>
 			{/if}
-			<Button variant="secondary" onclick={() => (exportOpen = true)} disabled={!result || result.total === 0}>
+			<Button
+				variant="secondary"
+				onclick={() => {
+					useSelection = false;
+					exportOpen = true;
+				}}
+				disabled={!result || result.total === 0}
+			>
 				<Download size={18} /> Export do Excelu
 			</Button>
-			<Button onclick={openBatch} disabled={!result || result.total === 0}>
-				<Layers size={18} /> Vytvořit várku z výběru
+			<Button
+				onclick={() => {
+					useSelection = false;
+					openBatch();
+				}}
+				disabled={!result || result.total === 0}
+			>
+				<Layers size={18} /> Vytvořit várku z filtru
 			</Button>
 		</div>
 	</div>
@@ -507,6 +704,48 @@
 		{/if}
 	</form>
 
+	{#if (hasSelection || bulkRunning) && !detailIco}
+		<div class="bulk glass" role="region" aria-label="Hromadné akce">
+			{#if bulkRunning}
+				<p class="bulk-count" aria-live="polite">{bulkProgress}</p>
+				<Button variant="secondary" onclick={() => (stopBulk = true)}>Zastavit po tomto kroku</Button>
+			{:else}
+				<p class="bulk-count">
+					Vybráno <strong class="num">{formatNumber(selectedCount)}</strong> IČO{#if allMatching}&nbsp;(vše podle filtru){/if}
+				</p>
+				{#if !allMatching && result && result.total > ticked.length}
+					<Button variant="ghost" onclick={() => (allMatching = true)}>Vybrat všech {formatNumber(result.total)}</Button>
+				{/if}
+				<span class="bulk-gap"></span>
+				<Button
+					variant="secondary"
+					onclick={() => {
+						bulkState = '';
+						bulkNote = '';
+						stateOpen = true;
+					}}>Změnit stav</Button
+				>
+				<Button variant="secondary" onclick={() => (aresOpen = true)}>Ověřit v ARES</Button>
+				<Button variant="secondary" onclick={openOperator}>Ověřit operátora</Button>
+				<Button
+					variant="secondary"
+					onclick={() => {
+						useSelection = true;
+						openBatch();
+					}}>Do várky</Button
+				>
+				<Button
+					variant="secondary"
+					onclick={() => {
+						useSelection = true;
+						exportOpen = true;
+					}}>Export</Button
+				>
+				<Button variant="ghost" onclick={clearSelection}>Zrušit výběr</Button>
+			{/if}
+		</div>
+	{/if}
+
 	<div class="work">
 		<div class="table-cell">
 			{#if error}
@@ -549,9 +788,24 @@
 						? 'Zkuste filtr uvolnit nebo zrušit.'
 						: 'Nahrajte kmenový Excel na stránce Import.'}
 				>
+					{#snippet head()}
+						<input type="checkbox" class="tick" aria-label="Vybrat celou stránku" checked={allOnPage} onchange={togglePage} disabled={bulkRunning} />
+					{/snippet}
 					{#snippet cell({ row, column, value })}
 						{@const current = row.ico === detailIco}
-						{#if column.key === 'ico'}
+						{#if column.key === '_tick'}
+							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+							<span class="tick-cell" onclick={(e) => e.stopPropagation()}>
+								<input
+									type="checkbox"
+									class="tick"
+									aria-label="Vybrat IČO {row.ico}"
+									checked={allMatching || ticked.includes(row.ico)}
+									onchange={() => toggleRow(row.ico)}
+									disabled={bulkRunning}
+								/>
+							</span>
+						{:else if column.key === 'ico'}
 							<a
 								class="ico num"
 								class:current
@@ -585,7 +839,10 @@
 							{#if row.never_return}<span class="tag">Trvale</span>{:else}<span class="num" class:none={text === '—'}>{text}</span>{/if}
 						{:else if column.key === 'primary_phone'}
 							{@const text = formatPhone(value)}
-							<span class="num" class:none={text === '—'}>{text}</span>{#if row.phone_count > 1}<span class="text-muted">&nbsp;+{row.phone_count - 1}</span>{/if}{#if row.phone_count > 0}{#if row.phone_verified_at}<Age label="Telefon ověřen (operátor)" date={row.phone_verified_at} />{:else}<Age label="Telefon přidán" date={row.phone_added_at} />{/if}{/if}
+							<span class="num" class:none={text === '—'}>{text}</span>{#if row.phone_count > 3}<span class="text-muted">&nbsp;+{row.phone_count - 3}</span>{/if}{#if row.phone_count > 0}{#if row.phone_verified_at}<Age label="Telefon ověřen (operátor)" date={row.phone_verified_at} />{:else}<Age label="Telefon přidán" date={row.phone_added_at} />{/if}{/if}
+						{:else if column.key === 'phone_2' || column.key === 'phone_3'}
+							{@const text = formatPhone(row.phones?.[column.key === 'phone_2' ? 1 : 2] ?? null)}
+							<span class="num" class:none={text === '—'}>{text}</span>
 						{:else if column.key === 'operators'}
 							{@const text = operatorsText(row)}
 							<span class:none={text === '—'}>{text}</span>
@@ -614,7 +871,7 @@
 <Confirm
 	bind:open={exportOpen}
 	title="Export do Excelu"
-	message={`Exportovat ${formatNumber(result?.total ?? 0)} IČO ${activeCount ? 'podle aktuálního filtru' : '(celou databázi)'}? Soubor obsahuje telefony. Export se zapíše do auditu.`}
+	message={`Exportovat ${formatNumber(targetCount)} IČO ${targetText === '(celá databáze)' ? '(celou databázi)' : targetText}? Soubor obsahuje telefony. Export se zapíše do auditu.`}
 	confirmLabel="Exportovat"
 	onConfirm={runExport}
 />
@@ -622,7 +879,7 @@
 <Dialog bind:open={batchOpen} title="Vytvořit várku z výběru" busy={batchBusy}>
 	<div class="batch-form">
 		<p>
-			Do várky půjde <strong class="num">{formatNumber(result?.total ?? 0)}</strong> IČO {activeCount ? 'podle aktuálního filtru' : '(celá databáze)'}.
+			Do várky půjde <strong class="num">{formatNumber(targetCount)}</strong> IČO {targetText}.
 			IČO, která už čekají na robota, jsou na ochranném userovi nebo jsou neaktivní, se vynechají.
 		</p>
 		<p class="text-muted">Várka se jen sestaví. Stav IČO se změní až po stažení souboru pro robota a potvrzení odeslání.</p>
@@ -636,7 +893,105 @@
 	{/snippet}
 </Dialog>
 
+<Dialog bind:open={stateOpen} title="Změnit stav vybraných IČO">
+	<div class="batch-form">
+		<p>Stav se změní u <strong class="num">{formatNumber(selectedCount)}</strong> IČO. IČO, která v tom stavu už jsou, zůstanou beze změny.</p>
+		<Select label="Nový stav" placeholder="Vyberte…" options={manualStateOptions} bind:value={bulkState} />
+		<Field label="Poznámka" optional multiline rows={2} bind:value={bulkNote} maxlength={1000} />
+		<p class="text-muted">Změna se zapíše do historie každého IČO. Stavy „Ve várce“ a „Na ochranném userovi“ vznikají jen ve várce.</p>
+	</div>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (stateOpen = false)}>Zrušit</Button>
+		<Button onclick={runBulkState} disabled={!bulkState}>Změnit stav u {formatNumber(selectedCount)} IČO</Button>
+	{/snippet}
+</Dialog>
+
+<Confirm
+	bind:open={aresOpen}
+	title="Ověřit v ARES"
+	message={`Ověřit ${formatNumber(selectedCount)} IČO v ARES? Doplní se jen chybějící údaje, nic se nepřepíše. Neaktivní IČO přejde do stavu Neaktivní IČO. Ověření běží, dokud je stránka otevřená.`}
+	confirmLabel="Ověřit"
+	onConfirm={() => void runBulkAres()}
+/>
+
+<Dialog bind:open={operatorOpen} title="Ověřit operátora (CheckMobi)">
+	<div class="batch-form">
+		{#if operatorError}
+			<p class="error" role="alert">{operatorError}</p>
+		{:else if !operatorCounts}
+			<p class="text-muted">Počítám čísla…</p>
+		{:else}
+			<p>
+				Dotazy jsou placené. Ověřují se jen česká mobilní čísla bez ověření nebo s ověřením starším {operatorCounts.primary.maxAgeDays} dní, pevné
+				linky ne.
+			</p>
+			<label class="choice">
+				<input type="radio" name="operator-scope" value="primary" bind:group={operatorScope} />
+				<span>
+					Jen hlavní číslo každého IČO:
+					<strong class="num">{formatNumber(operatorCounts.primary.due)}</strong> čísel{price(operatorCounts.primary)}
+				</span>
+			</label>
+			<label class="choice">
+				<input type="radio" name="operator-scope" value="all" bind:group={operatorScope} />
+				<span>
+					Všechna mobilní čísla: <strong class="num">{formatNumber(operatorCounts.all.due)}</strong> čísel{price(operatorCounts.all)}
+				</span>
+			</label>
+		{/if}
+	</div>
+	{#snippet footer()}
+		<Button variant="secondary" onclick={() => (operatorOpen = false)}>Zrušit</Button>
+		<Button onclick={runBulkOperator} disabled={!operatorCounts || operatorCounts[operatorScope].due === 0}>
+			Ověřit {formatNumber(operatorCounts?.[operatorScope].due ?? 0)} čísel
+		</Button>
+	{/snippet}
+</Dialog>
+
 <style>
+	.bulk {
+		position: relative;
+		z-index: calc(var(--z-sticky) + 1);
+		flex-shrink: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+		border-radius: var(--radius-float);
+	}
+	.bulk-count {
+		margin: 0;
+	}
+	.bulk-gap {
+		flex: 1;
+	}
+	.tick {
+		width: 20px;
+		height: 20px;
+		margin: 0;
+		accent-color: var(--ink);
+		cursor: pointer;
+	}
+	.tick-cell {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-height: var(--control-h);
+		cursor: default;
+	}
+	.choice {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-height: var(--control-h);
+		cursor: pointer;
+	}
+	.choice input {
+		width: 20px;
+		height: 20px;
+		accent-color: var(--ink);
+	}
 	.batch-form {
 		display: grid;
 		gap: var(--space-3);

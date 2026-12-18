@@ -441,7 +441,10 @@ const EXPORT_COLUMNS: { header: string; key: string; width: number; date?: boole
 	{ header: 'Počet kol', key: 'rounds_count', width: 10 },
 	{ header: 'Kraj', key: 'region_name', width: 22 },
 	{ header: 'Okres', key: 'district_name', width: 22 },
-	{ header: 'Telefony', key: 'phones', width: 34 },
+	{ header: 'Telefon (hlavní)', key: 'phone_1', width: 16 },
+	{ header: 'Telefon 2', key: 'phone_2', width: 16 },
+	{ header: 'Telefon 3', key: 'phone_3', width: 16 },
+	{ header: 'Další telefony', key: 'phones_more', width: 24 },
 	{ header: 'Operátor', key: 'operators', width: 16 },
 	{ header: 'Operátor ověřen', key: 'operator_verified_on', width: 15, date: true },
 	{ header: 'Telefon přidán', key: 'phone_added_on', width: 15, date: true },
@@ -485,6 +488,7 @@ export const methods: MethodMap = {
 		const rows = await ctx.db.query(
 			`select c.*, r.name as sales_rep_name, co.code as cohort_code,
 				ph.primary_phone, ph.primary_operator, coalesce(ph.operators, '{}') as operators,
+				coalesce(ph.phones, '{}') as phones,
 				coalesce(ph.phone_count, 0) as phone_count, ph.phone_added_at, ph.phone_verified_at
 			 from (
 				select ${LIST_COLUMNS}, c.name_search, c.updated_at
@@ -497,6 +501,7 @@ export const methods: MethodMap = {
 				select (array_agg(p.phone order by p.is_primary desc, p.id))[1] as primary_phone,
 					(array_agg(p.operator order by p.is_primary desc, p.id))[1] as primary_operator,
 					array_agg(coalesce(p.operator, '${NONE}') order by p.is_primary desc, p.id) as operators,
+					array_agg(p.phone order by p.is_primary desc, p.id) as phones,
 					count(*)::int as phone_count,
 					max(p.created_at) as phone_added_at, max(p.operator_verified_at) as phone_verified_at
 				from company_phones p where p.ico = c.ico
@@ -885,7 +890,7 @@ export const methods: MethodMap = {
 			 left join sales_reps r on r.id = c.sales_rep_id
 			 left join cohorts co on co.id = c.cohort_id
 			 left join lateral (
-				select string_agg(p.phone, ', ' order by p.is_primary desc, p.id) as phones,
+				select array_agg(p.phone order by p.is_primary desc, p.id) as phones,
 					string_agg(coalesce(p.operator, '?'), ', ' order by p.is_primary desc, p.id) as operators,
 					(max(p.operator_verified_at) at time zone '${TIME_ZONE}')::date as operator_verified_on,
 					(max(p.created_at) at time zone '${TIME_ZONE}')::date as phone_added_on
@@ -914,7 +919,10 @@ export const methods: MethodMap = {
 				rounds_count: row.rounds_count,
 				region_name: row.region_name ?? '',
 				district_name: row.district_name ?? '',
-				phones: row.phones ?? '',
+				phone_1: row.phones?.[0] ?? '',
+				phone_2: row.phones?.[1] ?? '',
+				phone_3: row.phones?.[2] ?? '',
+				phones_more: (row.phones ?? []).slice(3).join(', '),
 				operators: row.operators
 					? String(row.operators)
 							.split(', ')

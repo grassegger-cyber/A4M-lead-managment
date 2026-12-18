@@ -18,6 +18,8 @@
 		 * table fits its container for as long as this column keeps its minimum width.
 		 */
 		grow?: boolean;
+		/** The header cell is drawn by the head snippet of the table (e.g. a checkbox for all rows). */
+		customHead?: boolean;
 		/** Plain text formatter when no cell snippet is given. */
 		format?: (value: any, row: Row) => string;
 	}
@@ -51,6 +53,8 @@
 		loading?: boolean;
 		/** Custom cell content. Falls back to column.format or the raw value. */
 		cell?: Snippet<[{ row: Row; column: Column<Row>; value: any }]>;
+		/** Content of the header cells of columns marked customHead. */
+		head?: Snippet<[{ column: Column<Row> }]>;
 		onRowClick?: (row: Row) => void;
 		/** Pagination (all four needed to show the paging). */
 		page?: number;
@@ -90,6 +94,7 @@
 		onSort,
 		loading = false,
 		cell,
+		head,
 		onRowClick,
 		page,
 		pageSize,
@@ -199,7 +204,9 @@
 								style:left={pinLeft[index] !== null ? `${pinLeft[index]}px` : undefined}
 								aria-sort={ariaSort(column)}
 							>
-								{#if column.sortable && onSort}
+								{#if column.customHead && head}
+									{@render head({ column })}
+								{:else if column.sortable && onSort}
 									<button type="button" class="sort" class:active={sort?.key === column.key} onclick={() => toggleSort(column)}>
 										<span>{column.label}</span>
 										{#if sort?.key === column.key}

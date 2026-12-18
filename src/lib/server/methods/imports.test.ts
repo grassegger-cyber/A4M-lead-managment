@@ -690,6 +690,30 @@ describe('imports: an operator that differs from the stored one', () => {
 	});
 });
 
+describe('imports: the main phone number', () => {
+	// Fictional numbers: 000… stands for a landline, 700 000 … for a mobile (the prefix 700 is not in use).
+	const phones = (i: string) =>
+		db.query<{ phone: string; is_primary: boolean }>('select phone, is_primary from company_phones where ico = $1 order by id', [i]);
+
+	it('is the first number from the left, unless it is a landline followed by a mobile number', async () => {
+		const id = await upload([
+			{ rowNo: 2, data: { ico: ico(801), name: 'Testovací firma 00801', phones: ['000 810 001', '000 810 002', '700 000 801'] } },
+			{ rowNo: 3, data: { ico: ico(802), name: 'Testovací firma 00802', phones: ['700 000 802', '700 000 803'] } },
+			{ rowNo: 4, data: { ico: ico(803), name: 'Testovací firma 00803', phones: ['000 810 003', '000 810 004'] } }
+		]);
+		await validateAll(id);
+		let res = await call('imports.apply', { id, confirm: true });
+		for (let i = 0; i < 20 && !res.done; i++) res = await call('imports.apply', { id });
+		expect(await phones(ico(801))).toEqual([
+			{ phone: '+420000810001', is_primary: false },
+			{ phone: '+420000810002', is_primary: false },
+			{ phone: '+420700000801', is_primary: true }
+		]);
+		expect((await phones(ico(802))).map((p) => p.is_primary)).toEqual([true, false]);
+		expect((await phones(ico(803))).map((p) => p.is_primary)).toEqual([true, false]);
+	});
+});
+
 describe('imports: the choice covers every column (state from the robot, main phone, start of ownership)', () => {
 	const K = icoFromPrefix(9953001);
 
