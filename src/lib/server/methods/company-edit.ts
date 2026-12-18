@@ -66,6 +66,57 @@ async function logChange(ctx: Ctx, ico: string, field: string, oldValue: string 
 	);
 }
 
+/**
+ * Manual state with a note, inside a transaction; also used by the bulk change of the IČO list.
+ * Returns true when the IČO already was in that state (nothing written).
+ */
+export async function applyManualState(
+	tx: Ctx,
+	ico: string,
+	target: (typeof MANUAL_STATES)[number],
+	note: string | null,
+	expectedFromState?: unknown
+): Promise<boolean> {
+	const company = await tx.db.one<{ state: CompanyState; holder_type: string | null; holder_login: string | null; cohort_id: number | null }>(
+		'select state, holder_type, holder_login, cohort_id from companies where ico = $1 for update',
+		[ico]
+	);
+	if (!company) throw new AppError('company_not_found', `IČO ${ico} v databázi není.`, 404);
+	if (expectedFromState && expectedFromState !== company.state) {
+		throw new AppError('state_changed', `IČO ${ico} už je ve stavu „${stateLabel(company.state)}“.`, 409);
+	}
+	if (company.state === target) return true;
+	const holder = MANUAL_HOLDER[target];
+	await tx.db.run(
+		`update companies set state = $2, holder_type = $3, holder_login = null, state_verified_at = $4 where ico = $1`,
+		[ico, target, holder, tx.now()]
+	);
+	await tx.db.run(
+		`insert into company_state_history
+			(ico, at, from_state, to_state, from_holder, to_holder, reason_code, note, cohort_id, source, actor_id, actor_name)
+		 values ($1, $2, $3, $4, $5, $6, 'manual_state', $7, $8, 'manual', $9, $10)`,
+		[
+			ico,
+			tx.now(),
+			company.state,
+			target,
+			company.holder_login ? `${company.holder_type}:${company.holder_login}` : company.holder_type,
+			holder,
+			note,
+			company.cohort_id,
+			tx.actor.id,
+			tx.actor.name
+		]
+	);
+	await audit(tx, 'company.state_set', {
+		entity: 'company',
+		entityId: ico,
+		description: `IČO ${ico}: stav „${stateLabel(company.state)}“ → „${stateLabel(target)}“ ručně`,
+		details: { from: company.state, to: target, note }
+	});
+	return false;
+}
+
 export const methods: MethodMap = {
 	/** Person and role at a phone number, main number. args: { id, contactName?, contactRole?, primary? } */
 	'company.savePhone': async (ctx, args) => {
@@ -133,44 +184,8 @@ export const methods: MethodMap = {
 		const target = toState as (typeof MANUAL_STATES)[number];
 		const note = text(args?.note, 1000);
 		return inTransaction(ctx, async (tx) => {
-			const company = await tx.db.one<{ state: CompanyState; holder_type: string | null; holder_login: string | null; cohort_id: number | null }>(
-				'select state, holder_type, holder_login, cohort_id from companies where ico = $1 for update',
-				[ico]
-			);
-			if (!company) throw new AppError('company_not_found', `IČO ${ico} v databázi není.`, 404);
-			if (args?.expectedFromState && args.expectedFromState !== company.state) {
-				throw new AppError('state_changed', `IČO ${ico} už je ve stavu „${stateLabel(company.state)}“.`, 409);
-			}
-			if (company.state === target) return { ok: true, unchanged: true };
-			const holder = MANUAL_HOLDER[target];
-			await tx.db.run(
-				`update companies set state = $2, holder_type = $3, holder_login = null, state_verified_at = $4 where ico = $1`,
-				[ico, target, holder, tx.now()]
-			);
-			await tx.db.run(
-				`insert into company_state_history
-					(ico, at, from_state, to_state, from_holder, to_holder, reason_code, note, cohort_id, source, actor_id, actor_name)
-				 values ($1, $2, $3, $4, $5, $6, 'manual_state', $7, $8, 'manual', $9, $10)`,
-				[
-					ico,
-					tx.now(),
-					company.state,
-					target,
-					company.holder_login ? `${company.holder_type}:${company.holder_login}` : company.holder_type,
-					holder,
-					note,
-					company.cohort_id,
-					tx.actor.id,
-					tx.actor.name
-				]
-			);
-			await audit(tx, 'company.state_set', {
-				entity: 'company',
-				entityId: ico,
-				description: `IČO ${ico}: stav „${stateLabel(company.state)}“ → „${stateLabel(target)}“ ručně`,
-				details: { from: company.state, to: target, note }
-			});
-			return { ok: true, unchanged: false };
+			const unchanged = await applyManualState(tx, ico, target, note, args?.expectedFromState);
+			return { ok: true, unchanged };
 		});
 	},
 

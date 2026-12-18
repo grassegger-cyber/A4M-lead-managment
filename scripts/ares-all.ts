@@ -1,0 +1,155 @@
+// ARES for every IČO of the database that was not checked within ares.max_age_days, run from the
+// workflow "ARES – doplnění údajů" (GitHub Actions), so nobody has to keep a page open. Uses the same
+// code as the button on the Statistiky screen: fills only missing data, never overwrites, an
+// inactive IČO moves to "Neaktivní IČO".
+//
+// The log of the workflow is public (the repository is public): this script prints only counts,
+// never an IČO, a name or a phone number.
+//
+// Usage: DATABASE_URL=… node scripts/ares-all.ts [--diag-only] [--workers 6]
+import postgres from 'postgres';
+import { openPostgres } from '../src/lib/server/db-postgres.ts';
+import type { PostgresFactory } from '../src/lib/server/db-postgres.ts';
+import { inTransaction, systemCtx } from '../src/lib/server/context.ts';
+import { audit } from '../src/lib/server/companies-core.ts';
+import { getSetting } from '../src/lib/server/settings-core.ts';
+import { ARES_BATCH } from '../src/lib/server/ares.ts';
+import { verifyInAres } from '../src/lib/server/verify.ts';
+import type { AresSummary } from '../src/lib/server/verify.ts';
+
+const argv = process.argv.slice(2);
+const diagOnly = argv.includes('--diag-only');
+const workersArg = argv.indexOf('--workers');
+const WORKERS = Math.min(10, Math.max(1, Number(workersArg >= 0 ? argv[workersArg + 1] : 6) || 6));
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error('DATABASE_URL is missing');
+
+const db = openPostgres(postgres as unknown as PostgresFactory, url, { max: WORKERS + 1, statementTimeoutSeconds: 120 });
+const ctx = systemCtx(db, { actor: { id: null, name: 'ARES (hromadně)' } });
+const MOBILE = `'^\\+420[67][0-9]{8}$'`;
+
+async function diagnostics() {
+	const c = (await db.one<Record<string, number>>(
+		`select count(*)::int as ico,
+			(count(*) filter (where nullif(trim(name), '') is not null))::int as s_nazvem,
+			(count(*) filter (where ico_verified_at is not null))::int as overeno_ares,
+			(count(*) filter (where ico_valid is true))::int as aktivni,
+			(count(*) filter (where ico_valid is false))::int as neaktivni,
+			(count(*) filter (where subject_type is not null))::int as zname_po_fo,
+			(count(*) filter (where region_code is not null))::int as zname_kraj
+		 from companies`
+	))!;
+	const p = (await db.one<Record<string, number>>(
+		`select count(*)::int as cisel,
+			count(distinct ico)::int as ico_s_cislem,
+			(count(*) filter (where phone ~ ${MOBILE}))::int as mobilnich,
+			(count(*) filter (where phone ~ '^\\+420[2-5][0-9]{8}$'))::int as pevnych_linek,
+			(count(*) filter (where phone !~ '^\\+420'))::int as zahranicnich,
+			(count(*) filter (where is_primary))::int as hlavnich,
+			(count(*) filter (where is_primary and phone !~ ${MOBILE}))::int as hlavni_neni_mobil,
+			(count(*) filter (where operator is not null))::int as s_operatorem
+		 from company_phones`
+	))!;
+	const perIco = await db.query<{ cisel: number; ico: number }>(
+		`select n as cisel, count(*)::int as ico from (select count(*)::int as n from company_phones group by ico) t group by n order by n limit 12`
+	);
+	const imports = await db.query<{ id: number; purpose: string | null; status: string; rows: number; mapping: unknown }>(
+		`select id::int as id, purpose, status, coalesce(rows_new, 0) + coalesce(rows_update, 0) as rows, mapping, rules
+		 from imports order by id`
+	);
+	console.log('IČO:', JSON.stringify(c));
+	console.log('Telefony:', JSON.stringify(p));
+	console.log('Počet čísel na IČO:', perIco.map((r) => `${r.cisel}: ${r.ico}`).join(', '));
+	const ops = await db.query<{ operator: string | null; hlavni: boolean; n: number }>(
+		`select operator, is_primary as hlavni, count(*)::int as n from company_phones group by 1, 2 order by 1, 2`
+	);
+	console.log('Operátor čísel:', ops.map((r) => `${r.operator ?? 'neznámý'}${r.hlavni ? ' (hlavní)' : ''}: ${r.n}`).join(', '));
+	const verified = await db.query<{ day: string; operator: string | null; n: number }>(
+		`select (operator_verified_at at time zone 'Europe/Prague')::date::text as day, operator, count(*)::int as n
+		 from company_phones where operator_verified_at is not null group by 1, 2 order by 1, 2`
+	);
+	console.log('Operátor ověřen (den, operátor, čísel):', verified.map((r) => `${r.day} ${r.operator}: ${r.n}`).join(', ') || 'nic');
+	// History of the data: which field changed, from where and on which day (counts only).
+	const changes = await db.query<{ day: string; field: string; source: string; n: number }>(
+		`select (at at time zone 'Europe/Prague')::date::text as day, field, source, count(*)::int as n
+		 from company_changes group by 1, 2, 3 order by 1, 2, 3`
+	).catch(() => []);
+	console.log('Změny údajů (den, pole, zdroj, počet):');
+	for (const r of changes) console.log(`  ${r.day} ${r.field} ${r.source}: ${r.n}`);
+	const opChanges = await db.query<{ day: string; old_value: string | null; new_value: string | null; source: string; n: number }>(
+		`select (at at time zone 'Europe/Prague')::date::text as day, old_value, new_value, source, count(*)::int as n
+		 from company_changes where field = 'operator' group by 1, 2, 3, 4 order by 1, 2, 3, 4`
+	).catch(() => []);
+	console.log('Změny operátora (den, z → na, zdroj, počet):');
+	for (const r of opChanges) console.log(`  ${r.day} ${r.old_value ?? '-'} → ${r.new_value ?? '-'} (${r.source}): ${r.n}`);
+	const actions = await db.query<{ day: string; action: string; n: number }>(
+		`select (at at time zone 'Europe/Prague')::date::text as day, action, count(*)::int as n
+		 from audit_log where at > now() - interval '14 days' group by 1, 2 order by 1, 2`
+	);
+	console.log('Audit posledních 14 dní (den, akce, počet):');
+	for (const r of actions) console.log(`  ${r.day} ${r.action}: ${r.n}`);
+	for (const i of imports) {
+		// The mapping holds the column headers of the file and the field each one was used for.
+		console.log(`Import ${i.id} (${i.purpose ?? '?'}, ${i.status}, ${i.rows} řádků): mapování ${JSON.stringify(i.mapping)}, volby ${JSON.stringify((i as { rules?: unknown }).rules)}`);
+	}
+}
+
+async function runAres() {
+	const raw = Number(await getSetting(db, 'ares.max_age_days').catch(() => 30));
+	const maxAgeDays = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 30;
+	const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
+	const due = `(ico_verified_at is null or ico_verified_at < $1::timestamptz)`;
+	const start = (await db.one<{ n: number }>(`select count(*)::int as n from companies where ${due}`, [cutoff]))!.n;
+	console.log(`K ověření: ${start} IČO, souběžně ${WORKERS} dotazů.`);
+	const total: AresSummary = { checked: 0, active: 0, inactive: 0, notFound: 0, deactivated: 0, reactivated: 0 };
+	let failures = 0;
+	let lastReport = Date.now();
+
+	// Each worker takes its own share of the IČO (by remainder), so no two work on the same row.
+	const worker = async (k: number) => {
+		let after = '';
+		for (;;) {
+			const next = await db.query<{ ico: string }>(
+				`select ico from companies where ${due} and ico > $2::char(8) and mod(ico::bigint, $3) = $4
+				 order by ico limit ${ARES_BATCH}`,
+				[cutoff, after, WORKERS, k]
+			);
+			if (!next.length) return;
+			after = next[next.length - 1].ico;
+			try {
+				const s = await inTransaction(ctx, (tx) => verifyInAres(tx, next.map((r) => r.ico)));
+				for (const key of Object.keys(total) as (keyof AresSummary)[]) total[key] += s[key];
+			} catch (e) {
+				failures++;
+				// Only the kind of the error: a database message may quote a row.
+				console.log(`Dávka se nepovedla (${String((e as { code?: unknown })?.code ?? (e as Error)?.name ?? 'chyba')}), pokračuji další.`);
+				if (failures > 50) throw new Error('Příliš mnoho chyb, končím.');
+				await new Promise((r) => setTimeout(r, 5000));
+			}
+			if (Date.now() - lastReport > 60_000) {
+				lastReport = Date.now();
+				console.log(`Ověřeno ${total.checked} z ${start}, aktivních ${total.active}, neaktivních ${total.inactive}.`);
+			}
+		}
+	};
+	await Promise.all(Array.from({ length: WORKERS }, (_, k) => worker(k)));
+	console.log(`Hotovo: ${JSON.stringify(total)}, nepovedených dávek ${failures}.`);
+	if (total.checked) {
+		await audit(ctx, 'ares.checked', {
+			entity: 'companies',
+			description: `ARES v celé databázi (GitHub Actions): ověřeno ${total.checked} IČO, aktivních ${total.active}, neaktivních ${total.inactive}`,
+			details: { ...total, failures }
+		});
+	}
+}
+
+try {
+	await diagnostics();
+	if (!diagOnly) {
+		await runAres();
+		console.log('Po ověření:');
+		await diagnostics();
+	}
+} finally {
+	await db.close();
+}

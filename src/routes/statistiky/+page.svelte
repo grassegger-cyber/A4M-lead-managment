@@ -6,6 +6,8 @@
 	 */
 	import { onMount } from 'svelte';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import Check from '@lucide/svelte/icons/check';
+	import List from '@lucide/svelte/icons/list';
 	import { call } from '$lib/api';
 	import { formatNumber, formatPercent } from '$lib/format';
 	import { REGIONS } from '$lib/regions';
@@ -13,8 +15,11 @@
 	import Button from '$lib/components/Button.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { toast } from '$lib/components/toasts.svelte';
+	import { emptyState, toApiArgs, toQuery } from '../ico/filters';
+	import type { ListState } from '../ico/filters';
 
 	interface Stats {
+		all: number;
 		total: number;
 		named: number;
 		active: number;
@@ -30,17 +35,48 @@
 		operators: { VF: number; O2: number; TM: number; jiny: number };
 		years: { year: number; count: number }[];
 		regions: { code: string; count: number }[];
+		districts: { code: string; name: string | null; regionCode: string | null; count: number }[];
 	}
 
 	let stats = $state<Stats | null>(null);
 	let error = $state<string | null>(null);
+	let loading = $state(false);
 
+	// ---------- narrowing the sample: every rule clicked on is added to the others ----------
+	const RULES = [
+		{ key: 'phone', label: 'Známe telefon', apply: (f: ListState) => (f.hasPhone = 'yes') },
+		{ key: 'active', label: 'Aktivní IČO', apply: (f: ListState) => (f.icoValid = 'yes') },
+		{ key: 'notVf', label: 'Operátor mimo Vodafone', apply: (f: ListState) => (f.operator = ['O2', 'TM', 'jiny']) },
+		{ key: 'po', label: 'Jen PO', apply: (f: ListState) => (f.subjectType = ['PO']) },
+		{ key: 'fo', label: 'Jen FO', apply: (f: ListState) => (f.subjectType = ['FO']) }
+	] as const;
+	type RuleKey = (typeof RULES)[number]['key'];
+	let rules = $state<RuleKey[]>([]);
+	const sample = $derived.by(() => {
+		const f = emptyState();
+		for (const r of RULES) if (rules.includes(r.key)) r.apply(f);
+		return f;
+	});
+
+	function toggleRule(key: RuleKey) {
+		if (rules.includes(key)) rules = rules.filter((k) => k !== key);
+		// PO and FO exclude each other.
+		else rules = [...rules.filter((k) => !((key === 'po' && k === 'fo') || (key === 'fo' && k === 'po'))), key];
+		load();
+	}
+
+	let request = 0;
 	async function load() {
+		const mine = ++request;
 		error = null;
+		loading = true;
 		try {
-			stats = await call<Stats>('stats.overview');
+			const data = await call<Stats>('stats.overview', toApiArgs(sample));
+			if (mine === request) stats = data;
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Statistiku se nepodařilo načíst.';
+			if (mine === request) error = e instanceof Error ? e.message : 'Statistiku se nepodařilo načíst.';
+		} finally {
+			if (mine === request) loading = false;
 		}
 	}
 	onMount(load);
@@ -131,6 +167,26 @@
 	}
 	let hovered = $state<string | null>(null);
 
+	// ---------- districts ----------
+	let level = $state<'regions' | 'districts'>('regions');
+	/** Region whose districts are listed (clicked on the map or in the table); null = all districts. */
+	let pickedRegion = $state<string | null>(null);
+	const districtRows = $derived.by(() => {
+		const counts = new Map((stats?.districts ?? []).map((d) => [d.code, d.count]));
+		const known = (stats?.districts ?? []).reduce((sum, d) => sum + d.count, 0);
+		return REGIONS.filter((r) => !pickedRegion || r.code === pickedRegion)
+			.flatMap((r) =>
+				r.districts.map((d) => ({ code: d.code, name: d.name, region: r.name, count: counts.get(d.code) ?? 0, share: pct(counts.get(d.code) ?? 0, known) }))
+			)
+			.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'cs'));
+	});
+	const pickedName = $derived(REGIONS.find((r) => r.code === pickedRegion)?.name ?? '');
+
+	function pickRegion(code: string) {
+		level = 'districts';
+		pickedRegion = pickedRegion === code ? null : code;
+	}
+
 	// ---------- filling missing data from ARES ----------
 	let running = $state(false);
 	let progress = $state<string | null>(null);
@@ -164,11 +220,39 @@
 
 <div class="page">
 	<div class="page-head">
-		<h1><strong>Statistiky</strong>{#if stats}<span class="head-total num">&nbsp;· {formatNumber(stats.total)} IČO</span>{/if}</h1>
+		<h1>
+			<strong>Statistiky</strong>{#if stats}<span class="head-total num"
+					>&nbsp;· {formatNumber(stats.total)}{#if rules.length}&nbsp;z {formatNumber(stats.all)}{/if} IČO</span
+				>{/if}
+		</h1>
 		<div class="actions">
+			{#if rules.length}
+				<Button variant="secondary" href={`/ico?${toQuery(sample)}`}><List size={18} /> Otevřít v seznamu IČO</Button>
+			{/if}
 			<Button variant="secondary" onclick={load} disabled={running}><RefreshCw size={18} /> Obnovit</Button>
 		</div>
 	</div>
+
+	{#if stats && stats.all > 0}
+		<div class="rules" role="group" aria-label="Zúžit vzorek">
+			<span class="rules-label">Zúžit vzorek</span>
+			{#each RULES as r (r.key)}
+				{@const on = rules.includes(r.key)}
+				<button type="button" class="chip rule" class:on aria-pressed={on} onclick={() => toggleRule(r.key)} disabled={loading && !stats}>
+					{#if on}<Check size={16} />{/if}{r.label}
+				</button>
+			{/each}
+			{#if rules.length}
+				<Button
+					variant="ghost"
+					onclick={() => {
+						rules = [];
+						load();
+					}}>Zrušit</Button
+				>
+			{/if}
+		</div>
+	{/if}
 
 	{#if error}
 		<div class="panel">
@@ -176,7 +260,7 @@
 		</div>
 	{:else if !stats}
 		<p class="text-muted">Načítám…</p>
-	{:else if stats.total === 0}
+	{:else if stats.all === 0}
 		<div class="panel">
 			<EmptyState title="V databázi zatím nejsou žádná IČO" text="Statistika se ukáže po prvním importu.">
 				<Button href="/import">Přejít na import</Button>
@@ -249,7 +333,13 @@
 		</div>
 
 		<section class="panel panel-pad" aria-labelledby="map-h">
-			<h2 id="map-h">IČO podle krajů</h2>
+			<div class="map-head">
+				<h2 id="map-h">IČO podle {level === 'regions' ? 'krajů' : 'okresů'}</h2>
+				<div class="segmented" role="group" aria-label="Úroveň">
+					<button type="button" aria-pressed={level === 'regions'} onclick={() => (level = 'regions')}>Kraje</button>
+					<button type="button" aria-pressed={level === 'districts'} onclick={() => (level = 'districts')}>Okresy</button>
+				</div>
+			</div>
 			<p class="text-muted">
 				Kraj známe u <span class="num">{formatNumber(stats.regionKnown)}</span> IČO ({formatPercent(pct(stats.regionKnown, stats.total))}). Podíly
 				jsou z IČO se známým krajem.
@@ -264,7 +354,12 @@
 									fill={fill(r.share)}
 									fill-rule="evenodd"
 									class:hover={hovered === r.code}
-									role="presentation"
+									class:picked={level === 'districts' && pickedRegion === r.code}
+									role="button"
+									tabindex="-1"
+									aria-label="{r.name}: okresy"
+									onclick={() => pickRegion(r.code)}
+									onkeydown={(e) => e.key === 'Enter' && pickRegion(r.code)}
 									onmouseenter={() => (hovered = r.code)}
 									onmouseleave={() => (hovered = null)}
 								>
@@ -279,18 +374,53 @@
 						<span>více IČO</span>
 					</figcaption>
 				</figure>
-				<table class="plain regions">
-					<thead><tr><th>Kraj</th><th class="r">IČO</th><th class="r">Podíl</th></tr></thead>
-					<tbody>
-						{#each regionRows as r (r.code)}
-							<tr class:hover={hovered === r.code} onmouseenter={() => (hovered = r.code)} onmouseleave={() => (hovered = null)}>
-								<td><span class="swatch" style:background={fill(r.share)}></span>{r.name}</td>
-								<td class="r num">{formatNumber(r.count)}</td>
-								<td class="r num">{formatPercent(r.share, 1)}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
+				{#if level === 'regions'}
+					<table class="plain regions">
+						<thead><tr><th>Kraj</th><th class="r">IČO</th><th class="r">Podíl</th></tr></thead>
+						<tbody>
+							{#each regionRows as r (r.code)}
+								<tr
+									class="pick"
+									class:hover={hovered === r.code}
+									onclick={() => pickRegion(r.code)}
+									onmouseenter={() => (hovered = r.code)}
+									onmouseleave={() => (hovered = null)}
+									title="Zobrazit okresy kraje"
+								>
+									<td><span class="swatch" style:background={fill(r.share)}></span>{r.name}</td>
+									<td class="r num">{formatNumber(r.count)}</td>
+									<td class="r num">{formatPercent(r.share, 1)}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				{:else}
+					<div class="districts">
+						<p class="picked-line">
+							{#if pickedRegion}
+								Okresy kraje <strong>{pickedName}</strong>
+								<Button variant="ghost" onclick={() => (pickedRegion = null)}>Všechny okresy</Button>
+							{:else}
+								<span class="text-muted">Všechny okresy. Kliknutím na kraj v mapě zobrazíte jen jeho okresy.</span>
+							{/if}
+						</p>
+						<div class="districts-scroll">
+							<table class="plain regions">
+								<thead><tr><th>Okres</th>{#if !pickedRegion}<th>Kraj</th>{/if}<th class="r">IČO</th><th class="r">Podíl</th></tr></thead>
+								<tbody>
+									{#each districtRows as d (d.code)}
+										<tr>
+											<td>{d.name}</td>
+											{#if !pickedRegion}<td class="text-muted">{d.region}</td>{/if}
+											<td class="r num">{formatNumber(d.count)}</td>
+											<td class="r num">{formatPercent(d.share, 1)}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					</div>
+				{/if}
 			</div>
 		</section>
 	{/if}
@@ -484,11 +614,64 @@
 		margin-right: var(--space-2);
 		box-shadow: inset 0 0 0 1px var(--line);
 	}
+	.rules {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	.rules-label {
+		margin-right: var(--space-1);
+		color: var(--text-2);
+		font-weight: 600;
+	}
+	.rule {
+		padding: 0 16px;
+	}
+	.rule.on {
+		background: var(--ink);
+		border-color: var(--ink);
+		color: var(--white);
+	}
+	.rule.on:hover:not(:disabled) {
+		background: #233a63;
+	}
+	.map-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2) var(--space-4);
+	}
+	.map path {
+		cursor: pointer;
+	}
+	.map path.picked {
+		stroke: var(--accent);
+		stroke-width: 4;
+	}
+	.regions tr.pick {
+		cursor: pointer;
+	}
+	.picked-line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: var(--control-h);
+		margin: 0 0 var(--space-2);
+	}
+	.districts-scroll {
+		max-height: 560px;
+		overflow: auto;
+	}
 	.regions th {
 		text-align: left;
 	}
 	.regions .r {
 		text-align: right;
+		padding-left: var(--space-3);
+		white-space: nowrap;
 	}
 	.regions tr.hover td {
 		background: var(--accent-50);

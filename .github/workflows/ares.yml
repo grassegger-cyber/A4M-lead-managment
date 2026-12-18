@@ -1,0 +1,60 @@
+# ARES for every IČO of the database that was not checked recently, without a page kept open, and
+# a summary of what the database holds. The log is public: the script prints counts only, never an
+# IČO, a name or a phone number (scripts/ares-all.ts). Run by hand.
+name: ARES – doplnění údajů
+
+on:
+  workflow_dispatch:
+    inputs:
+      jen_prehled:
+        description: 'Jen vypsat přehled dat (bez ověřování v ARES)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ares
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ares:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - run: supabase link --yes --project-ref "$PROJECT_REF" > /dev/null
+      - name: Ověření v ARES
+        env:
+          JEN_PREHLED: ${{ inputs.jen_prehled }}
+        run: |
+          set -euo pipefail
+          # The address of the connection pooler comes from the link above; the password is added
+          # here and never printed.
+          test -s supabase/.temp/pooler-url || { echo "::error::Adresa databáze se nepodařila zjistit."; exit 1; }
+          DATABASE_URL=$(node -e '
+            const u = new URL(require("fs").readFileSync("supabase/.temp/pooler-url", "utf8").trim());
+            u.password = process.env.SUPABASE_DB_PASSWORD;
+            u.port = "5432";
+            process.stdout.write(u.toString());
+          ')
+          export DATABASE_URL
+          echo "::add-mask::$DATABASE_URL"
+          if [ "$JEN_PREHLED" = "true" ]; then
+            node --experimental-strip-types scripts/ares-all.ts --diag-only
+          else
+            node --experimental-strip-types scripts/ares-all.ts --workers 6
+          fi

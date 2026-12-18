@@ -6,6 +6,7 @@ import { audit } from '../companies-core.ts';
 import { getSetting } from '../settings-core.ts';
 import { ARES_BATCH } from '../ares.ts';
 import { verifyInAres } from '../verify.ts';
+import { buildWhere, parseFilter } from './companies.ts';
 
 async function aresCutoff(ctx: Ctx): Promise<{ maxAgeDays: number; cutoff: string }> {
 	const raw = Number(await getSetting(ctx.db, 'ares.max_age_days').catch(() => 30));
@@ -18,30 +19,39 @@ const ARES_DUE = `(ico_verified_at is null or ico_verified_at < $1::timestamptz)
 
 export const methods: MethodMap = {
 	/**
-	 * Counts over the whole database.
-	 * → { total, named, active, inactive, po, fo, foundedKnown, regionKnown, aresDue, aresMaxAgeDays,
-	 *     withPhone, withOperator, operators: { VF, O2, TM, jiny }, years: [{ year, count }], regions: [{ code, count }] }
+	 * Counts over the IČO that match the filter (the same filter as the IČO list; empty = all).
+	 * args: { search?, filter? }
+	 * → { all, total, named, active, inactive, po, fo, foundedKnown, regionKnown, aresDue, aresMaxAgeDays,
+	 *     withPhone, withOperator, operators: { VF, O2, TM, jiny }, years: [{ year, count }],
+	 *     regions: [{ code, count }], districts: [{ code, name, regionCode, count }] }
+	 * aresDue counts the whole database (it belongs to the ARES run, which ignores the filter).
 	 */
-	'stats.overview': async (ctx) => {
+	'stats.overview': async (ctx, args) => {
 		const { maxAgeDays, cutoff } = await aresCutoff(ctx);
+		const where = buildWhere(parseFilter(args));
+		const sel = `with sel as (select c.* from companies c ${where.sql})`;
 		const base = (await ctx.db.one<Record<string, number>>(
-			`select count(*)::int as total,
+			`${sel}
+			 select count(*)::int as total,
 				(count(*) filter (where nullif(trim(name), '') is not null))::int as named,
 				(count(*) filter (where ico_valid is true))::int as active,
 				(count(*) filter (where ico_valid is false))::int as inactive,
 				(count(*) filter (where subject_type = 'PO'))::int as po,
 				(count(*) filter (where subject_type = 'FO'))::int as fo,
 				(count(*) filter (where founded_on is not null))::int as "foundedKnown",
-				(count(*) filter (where region_code is not null))::int as "regionKnown",
-				(count(*) filter (where ${ARES_DUE}))::int as "aresDue"
-			 from companies`,
+				(count(*) filter (where region_code is not null))::int as "regionKnown"
+			 from sel`,
+			where.params
+		))!;
+		const global = (await ctx.db.one<{ all: number; due: number }>(
+			`select count(*)::int as "all", (count(*) filter (where ${ARES_DUE}))::int as due from companies`,
 			[cutoff]
 		))!;
 		// One operator per IČO: a number with a known operator first, then the main number.
 		const phones = (await ctx.db.one<Record<string, number>>(
-			`with first_number as (
-				select distinct on (ico) ico, operator from company_phones
-				order by ico, (operator is null), is_primary desc, operator_verified_at desc nulls last, id
+			`${sel}, first_number as (
+				select distinct on (p.ico) p.ico, p.operator from company_phones p join sel on sel.ico = p.ico
+				order by p.ico, (p.operator is null), p.is_primary desc, p.operator_verified_at desc nulls last, p.id
 			)
 			select count(*)::int as "withPhone",
 				count(operator)::int as "withOperator",
@@ -49,24 +59,35 @@ export const methods: MethodMap = {
 				(count(*) filter (where operator = 'O2'))::int as o2,
 				(count(*) filter (where operator = 'TM'))::int as tm,
 				(count(*) filter (where operator = 'jiny'))::int as jiny
-			 from first_number`
+			 from first_number`,
+			where.params
 		))!;
 		const years = await ctx.db.query<{ year: number; count: number }>(
-			`select extract(year from founded_on)::int as year, count(*)::int as count
-			 from companies where founded_on is not null group by 1 order by 1`
+			`${sel} select extract(year from founded_on)::int as year, count(*)::int as count
+			 from sel where founded_on is not null group by 1 order by 1`,
+			where.params
 		);
 		const regions = await ctx.db.query<{ code: string; count: number }>(
-			`select region_code as code, count(*)::int as count
-			 from companies where region_code is not null group by region_code`
+			`${sel} select region_code as code, count(*)::int as count
+			 from sel where region_code is not null group by region_code`,
+			where.params
+		);
+		const districts = await ctx.db.query<{ code: string; name: string | null; regionCode: string | null; count: number }>(
+			`${sel} select district_code as code, max(district_name) as name, max(region_code) as "regionCode", count(*)::int as count
+			 from sel where district_code is not null group by district_code`,
+			where.params
 		);
 		return {
 			...base,
+			all: global.all,
+			aresDue: global.due,
 			aresMaxAgeDays: maxAgeDays,
 			withPhone: phones.withPhone,
 			withOperator: phones.withOperator,
 			operators: { VF: phones.vf, O2: phones.o2, TM: phones.tm, jiny: phones.jiny },
 			years,
-			regions
+			regions,
+			districts
 		};
 	},
 

@@ -75,7 +75,12 @@ export interface CompanyFilter {
 	lastBatchDays: number | null;
 	/** CZ-NACE codes (prefixes) of the field of business. */
 	nace: string[];
+	/** Only these IČO (rows ticked in the list). */
+	icos: string[];
 }
+
+/** Most IČO a selection made by ticking rows may hold. */
+export const MAX_TICKED_ICOS = 5000;
 
 function invalid(what: string): never {
 	throw new AppError('filter_invalid', `Neplatná hodnota filtru: ${what}.`);
@@ -157,7 +162,13 @@ export function parseFilter(args: any): CompanyFilter {
 	if (f.lastBatch !== undefined && f.lastBatch !== null && f.lastBatch !== '' && lastBatch === null) invalid('poslední várka');
 	const nace = toList(f.nace);
 	for (const code of nace) if (!/^[0-9A-Z]{1,6}$/.test(code)) invalid('obor');
+	const icos = toList(f.icos);
+	if (icos.length > MAX_TICKED_ICOS) {
+		throw new AppError('selection_too_large', `Zaškrtnout jde nejvýše ${MAX_TICKED_ICOS} IČO. Pro větší výběr použijte „Vybrat vše podle filtru“.`);
+	}
+	for (const ico of icos) if (!/^\d{8}$/.test(ico)) invalid('IČO');
 	return {
+		icos,
 		foundedFrom: year(f.foundedFrom, 'rok založení od'),
 		foundedTo: year(f.foundedTo, 'rok založení do'),
 		lastBatch,
@@ -230,6 +241,7 @@ export function buildWhere(filter: CompanyFilter): Where {
 		}
 	}
 
+	if (filter.icos.length) conditions.push(`c.ico = any(${p(filter.icos)}::char(8)[])`);
 	anyOf('c.state', filter.state, 'text');
 	anyOf('c.holder_type', filter.holderType, 'text');
 	if (filter.holderLogin) conditions.push(`c.holder_login = ${p(filter.holderLogin)}`);

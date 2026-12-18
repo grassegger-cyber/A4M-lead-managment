@@ -65,6 +65,17 @@ interface ImportRow {
 	result_on: string | null;
 }
 
+/** A Czech mobile number in the stored form, as in isCzechMobile (checkmobi.ts). */
+const MOBILE_RE = `'^\\+420[67][0-9]{8}$'`;
+/**
+ * Main number of an import row: the first number from the left, unless it is a landline; then the
+ * first mobile number after it. A row without a mobile number keeps its first number.
+ */
+const ROW_MAIN_PHONE = `coalesce(
+	(select t.ph from jsonb_array_elements_text(r.parsed->'phones') with ordinality as t(ph, ord)
+	 where t.ph ~ ${MOBILE_RE} order by t.ord limit 1),
+	r.parsed->'phones'->>0)`;
+
 const IMPORT_COLUMNS = `id, filename, sheet_name, status, mapping, rules, declared_rows, empty_rows, received_rows,
 	validated_rows, rows_new, rows_update, rows_duplicate, rows_invalid_ico, rows_error, rows_warning,
 	applied_through_row, applied_new, applied_updated, applied_unchanged, applied_phones, created_at, created_by_name,
@@ -456,12 +467,13 @@ async function applyChunk(ctx: Ctx, imp: ImportRow, fromRow: number, toRow: numb
 		 select (select count(*) from ins)::int as n, (select count(*) from log)::int as logged`,
 		[...range, phoneStatuses, ctx.now(), String(imp.id), ctx.actor.name]
 	))!.n;
-	// A company without a primary number gets its first one marked.
+	// A company without a primary number gets one marked: the first mobile number in the order of
+	// the file (columns from the left), or the first number when it has no mobile one.
 	if (phones > 0) {
 		await ctx.db.run(
 			`update company_phones set is_primary = true
 			 where id in (
-				select min(p.id) from company_phones p
+				select (array_agg(p.id order by (p.phone ~ ${MOBILE_RE}) desc, p.id))[1] from company_phones p
 				where p.ico in (select r.ico from import_rows r
 					where r.import_id = $1 and r.row_no > $2 and r.row_no <= $3 and r.status = any($4::text[]))
 				group by p.ico having not bool_or(p.is_primary))`,
@@ -483,12 +495,12 @@ async function applyChunk(ctx: Ctx, imp: ImportRow, fromRow: number, toRow: numb
 		[...range, ctx.now(), Array.isArray(chosen) ? chosen.includes('operator') : true]
 	);
 
-	// 5. The main phone number: a number from the file that the company did not have as its main one
-	//    becomes the main one only when chosen (numbers are never deleted).
+	// 5. The main phone number: the main number of the row (ROW_MAIN_PHONE) becomes the main one of
+	//    the company only when chosen (numbers are never deleted).
 	if (Array.isArray(chosen) && chosen.includes('phone')) {
 		await ctx.db.run(
 			`with want as (
-				select r.ico, r.parsed->'phones'->>0 as phone from import_rows r
+				select r.ico, ${ROW_MAIN_PHONE} as phone from import_rows r
 				where r.import_id = $1 and r.row_no > $2 and r.row_no <= $3 and r.status in ('new', 'update')
 					and r.parsed->'phones'->>0 is not null
 			 )
@@ -852,7 +864,7 @@ function diffSpecs(robotStates: string[]): Record<DiffField, DiffSpec> {
 		founded_on: { cur: 'c.founded_on::text', inc: `r.parsed->>'founded_on'` },
 		ca_number: { cur: `nullif(c.ca_number, '')`, inc: `r.parsed->>'ca_number'` },
 		// pp = the main number of the company, fp = the stored row of the first number of the import row.
-		phone: { cur: 'pp.phone', inc: `r.parsed->'phones'->>0` },
+		phone: { cur: 'pp.phone', inc: ROW_MAIN_PHONE },
 		operator: { cur: 'fp.operator', inc: `r.parsed->>'operator'`, fillsWhere: 'fp.id is not null' },
 		robot_status: {
 			cur: `c.state || '/' || c.holder_type`,
