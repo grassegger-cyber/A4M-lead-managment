@@ -101,6 +101,21 @@ async function diagnostics() {
 		 group by 1 order by 2 desc`
 	).catch(() => []);
 	console.log('Varování importu:', warns.map((r) => `${r.code}: ${r.n}`).join(', ') || 'žádná');
+	// Years of founding before 1990: how many, of which kind, and whether one date repeats (a sign of a
+	// filler date, not of a real one). Counts only.
+	const old = await db.query<{ k: string; n: number }>(
+		`select 'celkem před 1990' as k, count(*)::int as n from companies where founded_on < '1990-01-01'
+		 union all select 'typ ' || coalesce(subject_type, '?'), count(*)::int from companies where founded_on < '1990-01-01' group by 1
+		 union all select 'ověřeno v ARES ' || (ico_verified_at is not null)::text, count(*)::int from companies where founded_on < '1990-01-01' group by 1
+		 union all select 'aktivní ' || coalesce(ico_valid::text, '?'), count(*)::int from companies where founded_on < '1990-01-01' group by 1
+		 union all select 'desetiletí ' || (floor(extract(year from founded_on) / 10) * 10)::int, count(*)::int from companies where founded_on < '1990-01-01' group by 1
+		 union all select 'forma ' || coalesce(legal_form_code, '?'), count(*)::int from companies where founded_on < '1990-01-01' group by 1 having count(*) >= 20
+		 union all select 'datum ' || founded_on::text, count(*)::int from companies where founded_on < '1990-01-01' group by 1 having count(*) >= 20
+		 union all select 'zdroj ' || source, count(*)::int from company_changes where field = 'founded_on' and new_value < '1990' group by 1
+		 order by 1`
+	).catch((e) => [{ k: 'dotaz selhal ' + String((e as { code?: unknown })?.code ?? ''), n: 0 }]);
+	console.log('Rok vzniku před 1990:');
+	for (const r of old) console.log(`  ${r.k}: ${r.n}`);
 	for (const i of imports) {
 		// The mapping holds the column headers of the file and the field each one was used for.
 		console.log(`Import ${i.id} (${i.purpose ?? '?'}, ${i.status}, ${i.rows} řádků): mapování ${JSON.stringify(i.mapping)}, volby ${JSON.stringify((i as { rules?: unknown }).rules)}`);

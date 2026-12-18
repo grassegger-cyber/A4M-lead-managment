@@ -12,7 +12,7 @@ on:
         default: false
 
 concurrency:
-  group: ares
+  group: ares-${{ inputs.jen_prehled }}
   cancel-in-progress: false
 
 permissions:
