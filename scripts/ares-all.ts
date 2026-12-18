@@ -88,6 +88,19 @@ async function diagnostics() {
 	);
 	console.log('Audit posledních 14 dní (den, akce, počet):');
 	for (const r of actions) console.log(`  ${r.day} ${r.action}: ${r.n}`);
+	// What the operator column of the files held and what became of it. Only values that repeat
+	// (a name of an operator, never a text about one company).
+	const rawOps = await db.query<{ value: string | null; parsed: string | null; n: number }>(
+		`select lower(trim(data->>'operator')) as value, parsed->>'operator' as parsed, count(*)::int as n
+		 from import_rows group by 1, 2 having count(*) >= 20 order by 3 desc limit 40`
+	).catch(() => []);
+	console.log('Sloupec Operátor v importech (hodnota → rozpoznáno: řádků):');
+	for (const r of rawOps) console.log(`  ${r.value ?? '(prázdné)'} → ${r.parsed ?? 'nic'}: ${r.n}`);
+	const warns = await db.query<{ code: string; n: number }>(
+		`select w->>'code' as code, count(*)::int as n from import_rows, jsonb_array_elements(coalesce(warnings, '[]'::jsonb)) w
+		 group by 1 order by 2 desc`
+	).catch(() => []);
+	console.log('Varování importu:', warns.map((r) => `${r.code}: ${r.n}`).join(', ') || 'žádná');
 	for (const i of imports) {
 		// The mapping holds the column headers of the file and the field each one was used for.
 		console.log(`Import ${i.id} (${i.purpose ?? '?'}, ${i.status}, ${i.rows} řádků): mapování ${JSON.stringify(i.mapping)}, volby ${JSON.stringify((i as { rules?: unknown }).rules)}`);
