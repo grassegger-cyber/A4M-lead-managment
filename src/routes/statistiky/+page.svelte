@@ -133,11 +133,20 @@
 		const years = stats?.years ?? [];
 		if (!years.length) return null;
 		const bins = new Map<number, number>();
-		for (const y of years) bins.set(Math.floor(y.year / 5) * 5, (bins.get(Math.floor(y.year / 5) * 5) ?? 0) + y.count);
-		const first = Math.min(...bins.keys());
-		const last = Math.max(...bins.keys());
-		const out: { from: number; to: number; count: number }[] = [];
-		for (let b = first; b <= last; b += 5) out.push({ from: b, to: b + 4, count: bins.get(b) ?? 0 });
+		// A handful of IČO from before 1990 would stretch the axis over decades: they share one column.
+		const FIRST_YEAR = 1990;
+		let before = 0;
+		for (const y of years) {
+			if (y.year < FIRST_YEAR) before += y.count;
+			else bins.set(Math.floor(y.year / 5) * 5, (bins.get(Math.floor(y.year / 5) * 5) ?? 0) + y.count);
+		}
+		const out: { from: number; to: number; count: number; label: string; title: string }[] = [];
+		if (before) out.push({ from: 0, to: FIRST_YEAR - 1, count: before, label: `před ${FIRST_YEAR}`, title: `Před rokem ${FIRST_YEAR}` });
+		if (bins.size) {
+			const first = Math.min(...bins.keys());
+			const last = Math.max(...bins.keys());
+			for (let b = first; b <= last; b += 5) out.push({ from: b, to: b + 4, count: bins.get(b) ?? 0, label: String(b), title: `${b}–${b + 4}` });
+		}
 		const total = years.reduce((s, y) => s + y.count, 0);
 		let seen = 0;
 		let median = years[0].year;
@@ -333,10 +342,10 @@
 					</p>
 					<ul class="columns" style:--n={age.bins.length}>
 						{#each age.bins as b (b.from)}
-							<li title="{b.from}–{b.to}: {formatNumber(b.count)} IČO">
+							<li title="{b.title}: {formatNumber(b.count)} IČO">
 								<span class="col-value num">{b.count ? formatNumber(b.count) : ''}</span>
 								<span class="col" style:height="{age.max ? Math.max(b.count ? 2 : 0, (b.count / age.max) * 100) : 0}%"></span>
-								<span class="col-label num">{b.from}</span>
+								<span class="col-label num">{b.label}</span>
 							</li>
 						{/each}
 					</ul>
