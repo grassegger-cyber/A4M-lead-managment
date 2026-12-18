@@ -56,5 +56,5 @@ jobs:
           if [ "$JEN_PREHLED" = "true" ]; then
             node --experimental-strip-types scripts/ares-all.ts --diag-only
           else
-            node --experimental-strip-types scripts/ares-all.ts --workers 6
+            node --experimental-strip-types scripts/ares-all.ts --workers 10
           fi

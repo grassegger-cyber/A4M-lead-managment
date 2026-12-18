@@ -65,15 +65,19 @@ export async function verifyInAres(ctx: Ctx, icos: string[]): Promise<AresSummar
 	}
 	const foLegalForms = new Set(((await getSetting<unknown>(ctx.db, 'ares.fo_legal_forms').catch(() => [])) as string[]) ?? []);
 	const now = ctx.now();
+	// One read and one insert of the changes for the whole batch: a round trip per row is what makes a long run slow.
+	const loaded = await ctx.db.query<CompanyForAres>(
+		`select ico, name, subject_type, legal_form_code, founded_on::text as founded_on, nace_codes, region_code, district_code,
+			ico_valid, state, cohort_id
+		 from companies where ico = any($1::char(8)[]) order by ico for update`,
+		[icos]
+	);
+	const companies = new Map(loaded.map((c) => [c.ico, c]));
+	const allChanges: { ico: string; field: string; old: string | null; value: string | null }[] = [];
 	for (const ico of icos) {
 		const result = results.get(ico) ?? { subject: null, trades: null };
 		const verdict = aresVerdict(result);
-		const company = await ctx.db.one<CompanyForAres>(
-			`select ico, name, subject_type, legal_form_code, founded_on::text as founded_on, nace_codes, region_code, district_code,
-				ico_valid, state, cohort_id
-			 from companies where ico = $1 for update`,
-			[ico]
-		);
+		const company = companies.get(ico);
 		if (!company) continue;
 		summary.checked++;
 		if (!result.subject) summary.notFound++;
@@ -130,13 +134,7 @@ export async function verifyInAres(ctx: Ctx, icos: string[]): Promise<AresSummar
 			`update companies set ${columns.map((column, i) => `${column} = $${i + 2}`).join(', ')} where ico = $1`,
 			[ico, ...columns.map((column) => set[column])]
 		);
-		for (const change of changes) {
-			await ctx.db.run(
-				`insert into company_changes (ico, at, field, old_value, new_value, source, source_ref, actor_name)
-				 values ($1, $2, $3, $4, $5, 'ares', null, $6)`,
-				[ico, now, change.field, change.old, change.value, ctx.actor.name]
-			);
-		}
+		for (const change of changes) allChanges.push({ ico, ...change });
 
 		let toState: string | null = null;
 		if (!verdict.active && INACTIVATABLE.includes(company.state)) toState = 'neaktivni_ico';
@@ -151,6 +149,14 @@ export async function verifyInAres(ctx: Ctx, icos: string[]): Promise<AresSummar
 			if (toState === 'neaktivni_ico') summary.deactivated++;
 			else summary.reactivated++;
 		}
+	}
+	if (allChanges.length) {
+		await ctx.db.run(
+			`insert into company_changes (ico, at, field, old_value, new_value, source, source_ref, actor_name)
+			 select t.ico, $1, t.field, t.old_value, t.new_value, 'ares', null, $2
+			 from unnest($3::char(8)[], $4::text[], $5::text[], $6::text[]) as t(ico, field, old_value, new_value)`,
+			[now, ctx.actor.name, allChanges.map((c) => c.ico), allChanges.map((c) => c.field), allChanges.map((c) => c.old), allChanges.map((c) => c.value)]
+		);
 	}
 	return summary;
 }
