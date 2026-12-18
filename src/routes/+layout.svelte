@@ -7,6 +7,7 @@
 	import Layers from '@lucide/svelte/icons/layers';
 	import Settings from '@lucide/svelte/icons/settings';
 	import ScrollText from '@lucide/svelte/icons/scroll-text';
+	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Toast from '$lib/components/Toast.svelte';
 	import { toast } from '$lib/components/toasts.svelte';
@@ -27,6 +28,7 @@
 		{ href: '/', label: 'Várky', icon: Layers, also: '/davky' },
 		{ href: '/ico', label: 'IČO', icon: Building },
 		{ href: '/import', label: 'Import', icon: Upload },
+		{ href: '/statistiky', label: 'Statistiky', icon: ChartColumn },
 		{ href: '/nastaveni', label: 'Nastavení', icon: Settings },
 		{ href: '/audit', label: 'Audit', icon: ScrollText }
 	];

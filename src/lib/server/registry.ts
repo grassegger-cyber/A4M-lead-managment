@@ -10,9 +10,10 @@ import { methods as dashboard } from './methods/dashboard.ts';
 import { methods as imports } from './methods/imports.ts';
 import { methods as returns } from './methods/returns.ts';
 import { methods as settings } from './methods/settings.ts';
+import { methods as stats } from './methods/stats.ts';
 import { methods as system } from './methods/system.ts';
 
-const areas: Record<string, MethodMap> = { audit, auth, cohorts, companies, company, dashboard, imports, returns, settings, system };
+const areas: Record<string, MethodMap> = { audit, auth, cohorts, companies, company, dashboard, imports, returns, settings, stats, system };
 
 const table = new Map<string, Method>();
 for (const [area, methods] of Object.entries(areas)) {

@@ -1,0 +1,496 @@
+<script lang="ts">
+	/**
+	 * Statistics: what we know about the IČO in the database (name, ARES, PO / FO, phone, operator,
+	 * year of founding, region on a map) and the run that fills missing data from ARES.
+	 * The share of IČO already contacted waits for the Raynet connection.
+	 */
+	import { onMount } from 'svelte';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import { call } from '$lib/api';
+	import { formatNumber, formatPercent } from '$lib/format';
+	import { REGIONS } from '$lib/regions';
+	import { CZ_MAP, CZ_MAP_VIEWBOX } from '$lib/cz-map';
+	import Button from '$lib/components/Button.svelte';
+	import EmptyState from '$lib/components/EmptyState.svelte';
+	import { toast } from '$lib/components/toasts.svelte';
+
+	interface Stats {
+		total: number;
+		named: number;
+		active: number;
+		inactive: number;
+		po: number;
+		fo: number;
+		foundedKnown: number;
+		regionKnown: number;
+		aresDue: number;
+		aresMaxAgeDays: number;
+		withPhone: number;
+		withOperator: number;
+		operators: { VF: number; O2: number; TM: number; jiny: number };
+		years: { year: number; count: number }[];
+		regions: { code: string; count: number }[];
+	}
+
+	let stats = $state<Stats | null>(null);
+	let error = $state<string | null>(null);
+
+	async function load() {
+		error = null;
+		try {
+			stats = await call<Stats>('stats.overview');
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Statistiku se nepodařilo načíst.';
+		}
+	}
+	onMount(load);
+
+	const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
+
+	interface Row {
+		label: string;
+		count: number;
+		sub?: boolean;
+	}
+
+	const rows = $derived.by((): { title: string; items: Row[]; note?: string }[] => {
+		if (!stats) return [];
+		const s = stats;
+		const unknownType = s.total - s.po - s.fo;
+		const ratio = s.po && s.fo ? `PO : FO = 1 : ${(s.fo / s.po).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })}` : undefined;
+		return [
+			{ title: 'Rozpoznaná IČO', items: [{ label: 'Známe název firmy', count: s.named }] },
+			{
+				title: 'Aktivní IČO podle ARES',
+				items: [
+					{ label: 'Aktivní (ANO)', count: s.active },
+					{ label: 'Neaktivní (NE)', count: s.inactive },
+					{ label: 'Zatím neověřeno', count: s.total - s.active - s.inactive }
+				]
+			},
+			{
+				title: 'Právnické a fyzické osoby',
+				note: ratio,
+				items: [
+					{ label: 'PO', count: s.po },
+					{ label: 'FO (FOP)', count: s.fo },
+					...(unknownType ? [{ label: 'Neznámo', count: unknownType }] : [])
+				]
+			},
+			{
+				title: 'Telefon a operátor',
+				items: [
+					{ label: 'Známe telefon', count: s.withPhone },
+					{ label: 'Známe operátora', count: s.withOperator },
+					{ label: 'Vodafone', count: s.operators.VF, sub: true },
+					{ label: 'O2', count: s.operators.O2, sub: true },
+					{ label: 'T-Mobile', count: s.operators.TM, sub: true },
+					{ label: 'Jiný', count: s.operators.jiny, sub: true }
+				]
+			}
+		];
+	});
+
+	// ---------- age: years of founding in five-year groups ----------
+	const age = $derived.by(() => {
+		const years = stats?.years ?? [];
+		if (!years.length) return null;
+		const bins = new Map<number, number>();
+		for (const y of years) bins.set(Math.floor(y.year / 5) * 5, (bins.get(Math.floor(y.year / 5) * 5) ?? 0) + y.count);
+		const first = Math.min(...bins.keys());
+		const last = Math.max(...bins.keys());
+		const out: { from: number; to: number; count: number }[] = [];
+		for (let b = first; b <= last; b += 5) out.push({ from: b, to: b + 4, count: bins.get(b) ?? 0 });
+		const total = years.reduce((s, y) => s + y.count, 0);
+		let seen = 0;
+		let median = years[0].year;
+		for (const y of years) {
+			seen += y.count;
+			if (seen >= total / 2) {
+				median = y.year;
+				break;
+			}
+		}
+		return { bins: out, max: Math.max(...out.map((b) => b.count)), oldest: years[0].year, newest: years[years.length - 1].year, median };
+	});
+
+	// ---------- regions ----------
+	/** Sequential scale, one hue light to dark (ink). */
+	const SCALE = ['#e4e9f1', '#bcc7d8', '#8c9cb8', '#596d92', '#233a63'];
+	const regionRows = $derived.by(() => {
+		const counts = new Map((stats?.regions ?? []).map((r) => [r.code, r.count]));
+		const known = stats?.regionKnown ?? 0;
+		return REGIONS.map((r) => ({ code: r.code, name: r.name, count: counts.get(r.code) ?? 0, share: pct(counts.get(r.code) ?? 0, known) })).sort(
+			(a, b) => b.count - a.count
+		);
+	});
+	const maxShare = $derived(Math.max(0, ...regionRows.map((r) => r.share)));
+	function fill(share: number): string {
+		if (!maxShare || !share) return '#f3f5f8';
+		return SCALE[Math.min(SCALE.length - 1, Math.floor((share / maxShare) * SCALE.length - 1e-9))];
+	}
+	let hovered = $state<string | null>(null);
+
+	// ---------- filling missing data from ARES ----------
+	let running = $state(false);
+	let progress = $state<string | null>(null);
+	let stopRequested = false;
+
+	async function runAres() {
+		running = true;
+		stopRequested = false;
+		let done = 0;
+		let inactive = 0;
+		try {
+			for (;;) {
+				const r = await call<{ checked: number; inactive: number; remaining: number }>('stats.aresNext');
+				done += r.checked;
+				inactive += r.inactive;
+				progress = `Ověřeno ${formatNumber(done)}, zbývá ${formatNumber(r.remaining)}. Nechte stránku otevřenou.`;
+				if (!r.remaining || stopRequested) break;
+			}
+			toast.success(`ARES: ověřeno ${formatNumber(done)} IČO, z toho neaktivních ${formatNumber(inactive)}.`);
+		} catch (e) {
+			toast.error(`${e instanceof Error ? e.message : 'Ověření v ARES se přerušilo.'} Ověřeno ${formatNumber(done)}, dá se pokračovat znovu.`);
+		} finally {
+			running = false;
+			progress = null;
+			await load();
+		}
+	}
+</script>
+
+<svelte:head><title>Statistiky · Lead management A4M</title></svelte:head>
+
+<div class="page">
+	<div class="page-head">
+		<h1><strong>Statistiky</strong>{#if stats}<span class="head-total num">&nbsp;· {formatNumber(stats.total)} IČO</span>{/if}</h1>
+		<div class="actions">
+			<Button variant="secondary" onclick={load} disabled={running}><RefreshCw size={18} /> Obnovit</Button>
+		</div>
+	</div>
+
+	{#if error}
+		<div class="panel">
+			<EmptyState title="Statistiku se nepodařilo načíst" text={error}><Button variant="secondary" onclick={load}>Zkusit znovu</Button></EmptyState>
+		</div>
+	{:else if !stats}
+		<p class="text-muted">Načítám…</p>
+	{:else if stats.total === 0}
+		<div class="panel">
+			<EmptyState title="V databázi zatím nejsou žádná IČO" text="Statistika se ukáže po prvním importu.">
+				<Button href="/import">Přejít na import</Button>
+			</EmptyState>
+		</div>
+	{:else}
+		{#if stats.aresDue > 0 || running}
+			<section class="panel panel-pad ares" aria-labelledby="ares-h">
+				<div>
+					<h2 id="ares-h">Doplnit chybějící údaje z ARES</h2>
+					<p class="text-muted">
+						{#if progress}{progress}{:else}
+							<strong class="num">{formatNumber(stats.aresDue)}</strong> IČO nebylo ověřeno v ARES posledních {stats.aresMaxAgeDays} dní.
+							Doplní se jen chybějící údaje (název, PO / FO, rok vzniku, obor, kraj a okres), nic se nepřepíše. Neaktivní IČO
+							v databázi přejde do stavu Neaktivní IČO. Ověření běží, dokud je stránka otevřená, asi 100 IČO za pár vteřin.
+						{/if}
+					</p>
+				</div>
+				{#if running}
+					<Button variant="secondary" onclick={() => (stopRequested = true)}>Zastavit po této dávce</Button>
+				{:else}
+					<Button onclick={runAres}>Ověřit {formatNumber(stats.aresDue)} IČO v ARES</Button>
+				{/if}
+			</section>
+		{/if}
+
+		<div class="grid">
+			<section class="panel panel-pad" aria-labelledby="known-h">
+				<h2 id="known-h">Co o IČO víme</h2>
+				{#each rows as group (group.title)}
+					<div class="group">
+						<h3>{group.title}{#if group.note}<span class="note num">{group.note}</span>{/if}</h3>
+						<ul class="bars">
+							{#each group.items as item (item.label)}
+								{@const share = pct(item.count, stats.total)}
+								<li class:sub={item.sub}>
+									<span class="label">{item.label}</span>
+									<span class="count num">{formatNumber(item.count)}</span>
+									<span class="share num">{formatPercent(share, share > 0 && share < 1 ? 1 : 0)}</span>
+									<span class="track" aria-hidden="true"><span class="fill" style:width="{share}%"></span></span>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/each}
+				<p class="text-muted later">Kolik IČO jsme už kontaktovali (historie z Raynetu) přibude po napojení Raynetu.</p>
+			</section>
+
+			<section class="panel panel-pad" aria-labelledby="age-h">
+				<h2 id="age-h">Stáří IČO podle roku vzniku</h2>
+				{#if age}
+					<p class="text-muted">
+						Nejstarší <span class="num">{age.oldest}</span>, nejmladší <span class="num">{age.newest}</span>, polovina IČO vznikla do roku
+						<span class="num">{age.median}</span>. Rok vzniku známe u <span class="num">{formatNumber(stats.foundedKnown)}</span> IČO
+						({formatPercent(pct(stats.foundedKnown, stats.total))}).
+					</p>
+					<ul class="columns" style:--n={age.bins.length}>
+						{#each age.bins as b (b.from)}
+							<li title="{b.from}–{b.to}: {formatNumber(b.count)} IČO">
+								<span class="col-value num">{b.count ? formatNumber(b.count) : ''}</span>
+								<span class="col" style:height="{age.max ? Math.max(b.count ? 2 : 0, (b.count / age.max) * 100) : 0}%"></span>
+								<span class="col-label num">{b.from}</span>
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="text-muted">Rok vzniku zatím neznáme u žádného IČO. Doplní ho ověření v ARES.</p>
+				{/if}
+			</section>
+		</div>
+
+		<section class="panel panel-pad" aria-labelledby="map-h">
+			<h2 id="map-h">IČO podle krajů</h2>
+			<p class="text-muted">
+				Kraj známe u <span class="num">{formatNumber(stats.regionKnown)}</span> IČO ({formatPercent(pct(stats.regionKnown, stats.total))}). Podíly
+				jsou z IČO se známým krajem.
+			</p>
+			<div class="map-wrap">
+				<figure class="map">
+					<svg viewBox={CZ_MAP_VIEWBOX} role="img" aria-label="Mapa krajů podbarvená podle podílu IČO">
+						{#each regionRows.slice().sort((a, b) => (a.code === '19' ? 1 : b.code === '19' ? -1 : 0)) as r (r.code)}
+							{#if CZ_MAP[r.code]}
+								<path
+									d={CZ_MAP[r.code].d}
+									fill={fill(r.share)}
+									fill-rule="evenodd"
+									class:hover={hovered === r.code}
+									role="presentation"
+									onmouseenter={() => (hovered = r.code)}
+									onmouseleave={() => (hovered = null)}
+								>
+									<title>{r.name}: {formatNumber(r.count)} IČO, {formatPercent(r.share, 1)}</title>
+								</path>
+							{/if}
+						{/each}
+					</svg>
+					<figcaption class="legend">
+						<span>méně</span>
+						{#each SCALE as c (c)}<span class="swatch" style:background={c}></span>{/each}
+						<span>více IČO</span>
+					</figcaption>
+				</figure>
+				<table class="plain regions">
+					<thead><tr><th>Kraj</th><th class="r">IČO</th><th class="r">Podíl</th></tr></thead>
+					<tbody>
+						{#each regionRows as r (r.code)}
+							<tr class:hover={hovered === r.code} onmouseenter={() => (hovered = r.code)} onmouseleave={() => (hovered = null)}>
+								<td><span class="swatch" style:background={fill(r.share)}></span>{r.name}</td>
+								<td class="r num">{formatNumber(r.count)}</td>
+								<td class="r num">{formatPercent(r.share, 1)}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	{/if}
+</div>
+
+<style>
+	.head-total {
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.ares {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3) var(--space-5);
+	}
+	.ares > div {
+		flex: 1 1 420px;
+	}
+	.ares p {
+		margin-top: var(--space-1);
+		max-width: 75ch;
+	}
+	.grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: var(--space-4);
+		align-items: start;
+	}
+	@media (max-width: 1100px) {
+		.grid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	.group + .group {
+		margin-top: var(--space-4);
+	}
+	h3 {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin: var(--space-3) 0 var(--space-1);
+		font-size: 0.95rem;
+		color: var(--text-2);
+		font-weight: 600;
+	}
+	.note {
+		font-weight: 400;
+	}
+	.bars {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.bars li {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 5.5rem 4rem;
+		grid-template-areas: 'label count share' 'track track track';
+		column-gap: var(--space-2);
+		padding: 6px 0;
+	}
+	.bars li.sub {
+		padding-left: var(--space-5);
+	}
+	.label {
+		grid-area: label;
+	}
+	.count {
+		grid-area: count;
+		text-align: right;
+	}
+	.share {
+		grid-area: share;
+		text-align: right;
+		color: var(--text-2);
+	}
+	.track {
+		grid-area: track;
+		height: 6px;
+		margin-top: 5px;
+		border-radius: 4px;
+		background: var(--line);
+		overflow: hidden;
+	}
+	.fill {
+		display: block;
+		height: 100%;
+		border-radius: 4px;
+		background: var(--ink);
+	}
+	.sub .fill {
+		background: #596d92;
+	}
+	.later {
+		margin-top: var(--space-4);
+	}
+	.columns {
+		list-style: none;
+		margin: var(--space-4) 0 0;
+		padding: 0;
+		height: 260px;
+		display: grid;
+		grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+		gap: 4px;
+		align-items: end;
+	}
+	.columns li {
+		height: 100%;
+		display: flex;
+		flex-direction: column;
+		justify-content: flex-end;
+		align-items: stretch;
+		min-width: 0;
+	}
+	.col {
+		display: block;
+		background: var(--ink);
+		border-radius: 4px 4px 0 0;
+	}
+	.columns li:hover .col {
+		background: #596d92;
+	}
+	.col-value,
+	.col-label {
+		font-size: 0.75rem;
+		text-align: center;
+		color: var(--text-2);
+		white-space: nowrap;
+		overflow: hidden;
+	}
+	.col-value {
+		margin-bottom: 2px;
+	}
+	.col-label {
+		margin-top: 4px;
+		border-top: 1px solid var(--line-strong);
+		padding-top: 4px;
+	}
+	.map-wrap {
+		display: grid;
+		grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+		gap: var(--space-5);
+		align-items: start;
+		margin-top: var(--space-3);
+	}
+	@media (max-width: 1000px) {
+		.map-wrap {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	.map {
+		margin: 0;
+	}
+	.map svg {
+		width: 100%;
+		height: auto;
+		display: block;
+	}
+	.map path {
+		stroke: #ffffff;
+		stroke-width: 2;
+		stroke-linejoin: round;
+	}
+	.map path.hover {
+		stroke: var(--accent);
+		stroke-width: 4;
+	}
+	.legend {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		margin-top: var(--space-2);
+		font-size: 0.85rem;
+		color: var(--text-2);
+	}
+	.legend span:first-child {
+		margin-right: 4px;
+	}
+	.legend span:last-child {
+		margin-left: 4px;
+	}
+	.swatch {
+		display: inline-block;
+		width: 16px;
+		height: 12px;
+		border-radius: 3px;
+		vertical-align: middle;
+	}
+	.regions td .swatch {
+		margin-right: var(--space-2);
+		box-shadow: inset 0 0 0 1px var(--line);
+	}
+	.regions th {
+		text-align: left;
+	}
+	.regions .r {
+		text-align: right;
+	}
+	.regions tr.hover td {
+		background: var(--accent-50);
+	}
+</style>
