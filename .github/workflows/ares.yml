@@ -10,9 +10,13 @@ on:
         description: 'Jen vypsat přehled dat (bez ověřování v ARES)'
         type: boolean
         default: false
+      datum_vzniku:
+        description: 'Jen přepsat data vzniku před rokem 1990 podle ARES'
+        type: boolean
+        default: false
 
 concurrency:
-  group: ares-${{ inputs.jen_prehled }}
+  group: ares-${{ inputs.jen_prehled }}-${{ inputs.datum_vzniku }}
   cancel-in-progress: false
 
 permissions:
@@ -40,6 +44,7 @@ jobs:
       - name: Ověření v ARES
         env:
           JEN_PREHLED: ${{ inputs.jen_prehled }}
+          DATUM_VZNIKU: ${{ inputs.datum_vzniku }}
         run: |
           set -euo pipefail
           # The address of the connection pooler comes from the link above; the password is added
@@ -53,7 +58,9 @@ jobs:
           ')
           export DATABASE_URL
           echo "::add-mask::$DATABASE_URL"
-          if [ "$JEN_PREHLED" = "true" ]; then
+          if [ "$DATUM_VZNIKU" = "true" ]; then
+            node --experimental-strip-types scripts/ares-all.ts --fix-founded
+          elif [ "$JEN_PREHLED" = "true" ]; then
             node --experimental-strip-types scripts/ares-all.ts --diag-only
           else
             node --experimental-strip-types scripts/ares-all.ts --workers 10

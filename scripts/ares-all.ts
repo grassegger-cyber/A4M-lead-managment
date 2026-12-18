@@ -10,15 +10,16 @@
 import postgres from 'postgres';
 import { openPostgres } from '../src/lib/server/db-postgres.ts';
 import type { PostgresFactory } from '../src/lib/server/db-postgres.ts';
-import { inTransaction, systemCtx } from '../src/lib/server/context.ts';
+import { DEFAULT_SERVICES, inTransaction, systemCtx } from '../src/lib/server/context.ts';
 import { audit } from '../src/lib/server/companies-core.ts';
 import { getSetting } from '../src/lib/server/settings-core.ts';
-import { ARES_BATCH } from '../src/lib/server/ares.ts';
+import { ARES_BATCH, aresData, fetchAres } from '../src/lib/server/ares.ts';
 import { verifyInAres } from '../src/lib/server/verify.ts';
 import type { AresSummary } from '../src/lib/server/verify.ts';
 
 const argv = process.argv.slice(2);
 const diagOnly = argv.includes('--diag-only');
+const fixFounded = argv.includes('--fix-founded');
 const workersArg = argv.indexOf('--workers');
 const WORKERS = Math.min(10, Math.max(1, Number(workersArg >= 0 ? argv[workersArg + 1] : 6) || 6));
 const url = process.env.DATABASE_URL;
@@ -171,9 +172,53 @@ async function runAres() {
 	}
 }
 
+/**
+ * Decision of Thomas, 18. 12. 2026: a day of founding before 1990 (it came from the import file) is
+ * checked against ARES and replaced by the day ARES holds, when the two differ. The one place where
+ * ARES overwrites a stored value; each change goes to the history of the IČO.
+ */
+async function fixFoundedBefore1990() {
+	const rows = await db.query<{ ico: string; founded_on: string }>(
+		`select ico, founded_on::text as founded_on from companies where founded_on < '1990-01-01' order by ico`
+	);
+	const stats = { checked: rows.length, same: 0, rewritten: 0, stillBefore1990: 0, notInAres: 0, noDateInAres: 0 };
+	for (let i = 0; i < rows.length; i += ARES_BATCH) {
+		const part = rows.slice(i, i + ARES_BATCH);
+		const results = await fetchAres(ctx.services ?? DEFAULT_SERVICES, part.map((r) => r.ico));
+		for (const row of part) {
+			const subject = results.get(row.ico)?.subject;
+			if (!subject) { stats.notInAres++; continue; }
+			const founded = aresData(subject).foundedOn;
+			if (!founded) { stats.noDateInAres++; continue; }
+			if (founded < '1990-01-01') stats.stillBefore1990++;
+			if (founded === row.founded_on) { stats.same++; continue; }
+			await inTransaction(ctx, async (tx) => {
+				await tx.db.run(`update companies set founded_on = $2 where ico = $1`, [row.ico, founded]);
+				await tx.db.run(
+					`insert into company_changes (ico, at, field, old_value, new_value, source, source_ref, actor_name)
+					 values ($1, $2, 'founded_on', $3, $4, 'ares', null, $5)`,
+					[row.ico, tx.now(), row.founded_on, founded, ctx.actor.name]
+				);
+			});
+			stats.rewritten++;
+		}
+	}
+	console.log(`Datum vzniku před 1990 podle ARES: ${JSON.stringify(stats)}`);
+	if (stats.rewritten) {
+		await audit(ctx, 'ares.checked', {
+			entity: 'companies',
+			description: `Datum vzniku před rokem 1990 přepsáno podle ARES u ${stats.rewritten} IČO z ${stats.checked} zkontrolovaných`,
+			details: stats
+		});
+	}
+}
+
 try {
 	await diagnostics();
-	if (!diagOnly) {
+	if (fixFounded) {
+		await fixFoundedBefore1990();
+		await diagnostics();
+	} else if (!diagOnly) {
 		await runAres();
 		console.log('Po ověření:');
 		await diagnostics();
