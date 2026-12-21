@@ -224,7 +224,9 @@ async function finishRun(ctx: Ctx, runId: string) {
 				select ico, 'lead_phase' as kind, phase as value, coalesce(updated_on, lead_date) as marked_on, owner_name
 				from raynet_leads where phase is not null and $1::int = 1
 				union all
-				select ico, 'lead_category', category, coalesce(updated_on, lead_date), owner_name from raynet_leads where category is not null
+				-- Only the categories that are a status (the setting); PO / FOP say nothing about a contact.
+				select ico, 'lead_category', category, coalesce(updated_on, lead_date), owner_name from raynet_leads
+				where category is not null and lower(category) = any($3::text[])
 				union all
 				select c.ico, 'lost_reason', k.losing_category, k.closed_on, k.owner_name
 				from raynet_cases k join raynet_companies c on c.raynet_id = k.company_raynet_id
