@@ -56,6 +56,11 @@ try {
 			(select count(*)::int from raynet_leads) as leady_s_ico,
 			(select count(*)::int from raynet_leads where last_activity_at is not null) as leady_s_aktivitou`;
 	console.log(`Kontrola: ${JSON.stringify(detail[0])}`);
+	// Phases of the leads as Raynet names them (names of phases only, with counts).
+	const phases = await sql`select coalesce(phase, '(bez fáze)') as phase, coalesce(status, '?') as status, count(*)::int as n,
+		min(lead_date)::text as od, max(lead_date)::text as "do" from raynet_leads group by 1, 2 order by 3 desc limit 60`;
+	console.log('Fáze leadů (fáze | stav | počet | první až poslední datum leadu):');
+	for (const r of phases) console.log(`  ${r.phase} | ${r.status} | ${r.n} | ${r.od ?? '-'} až ${r.do ?? '-'}`);
 } finally {
 	await sql`delete from job_tokens where token_hash = ${hash}`.catch(() => {});
 	await sql.end();
