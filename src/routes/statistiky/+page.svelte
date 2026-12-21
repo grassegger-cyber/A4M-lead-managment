@@ -209,6 +209,21 @@
 		pickedRegion = pickedRegion === code ? null : code;
 	}
 
+	// ---------- Raynet: connection test ----------
+	type Probe = { lists: { key: string; label: string; status: number; total: number | null; fields: string[]; error: string | null }[]; remaining: string | null };
+	let probe = $state<Probe | null>(null);
+	let probing = $state(false);
+	async function probeRaynet() {
+		probing = true;
+		try {
+			probe = await call<Probe>('raynet.probe', {});
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Spojení s Raynetem se nepodařilo vyzkoušet.');
+		} finally {
+			probing = false;
+		}
+	}
+
 	// ---------- filling missing data from ARES ----------
 	let running = $state(false);
 	let progress = $state<string | null>(null);
@@ -328,7 +343,22 @@
 						</ul>
 					</div>
 				{/each}
-				<p class="text-muted later">Kolik IČO jsme už kontaktovali (historie z Raynetu) přibude po napojení Raynetu.</p>
+				<div class="later">
+					<p class="text-muted">Kolik IČO jsme už kontaktovali (historie z Raynetu) přibude po napojení Raynetu.</p>
+					<Button variant="secondary" onclick={probeRaynet} disabled={probing}>{probing ? 'Zkouším…' : 'Otestovat spojení s Raynetem'}</Button>
+					{#if probe}
+						<ul class="probe">
+							{#each probe.lists as l (l.key)}
+								<li>
+									<strong>{l.label}</strong>
+									{#if l.status === 200}<span class="num">{l.total === null ? '?' : formatNumber(l.total)} záznamů</span>{:else}<span>chyba {l.status}{l.error ? ` (${l.error})` : ''}</span>{/if}
+									{#if l.fields.length}<span class="probe-fields">{l.fields.join(', ')}</span>{/if}
+								</li>
+							{/each}
+						</ul>
+						{#if probe.remaining}<p class="text-muted">Zbývá dotazů dnes: <span class="num">{probe.remaining}</span></p>{/if}
+					{/if}
+				</div>
 			</section>
 
 			<div class="side">
@@ -752,5 +782,22 @@
 	}
 	.regions tr.hover td {
 		background: var(--accent-50);
+	}
+	.probe {
+		list-style: none;
+		margin: var(--space-3) 0 0;
+		padding: 0;
+		display: grid;
+		gap: var(--space-2);
+	}
+	.probe li {
+		display: grid;
+		grid-template-columns: 170px 1fr;
+		gap: 2px var(--space-3);
+	}
+	.probe-fields {
+		grid-column: 1 / -1;
+		color: var(--muted);
+		overflow-wrap: anywhere;
 	}
 </style>

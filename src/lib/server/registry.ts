@@ -8,13 +8,14 @@ import { methods as companies } from './methods/companies.ts';
 import { methods as company } from './methods/company-edit.ts';
 import { methods as dashboard } from './methods/dashboard.ts';
 import { methods as imports } from './methods/imports.ts';
+import { methods as raynet } from './methods/raynet.ts';
 import { methods as returns } from './methods/returns.ts';
 import { methods as settings } from './methods/settings.ts';
 import { methods as stats } from './methods/stats.ts';
 import { methods as bulk } from './methods/bulk.ts';
 import { methods as system } from './methods/system.ts';
 
-const areas: Record<string, MethodMap> = { audit, auth, bulk, cohorts, companies, company, dashboard, imports, returns, settings, stats, system };
+const areas: Record<string, MethodMap> = { audit, auth, bulk, cohorts, companies, company, dashboard, imports, raynet, returns, settings, stats, system };
 
 const table = new Map<string, Method>();
 for (const [area, methods] of Object.entries(areas)) {

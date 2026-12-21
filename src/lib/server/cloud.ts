@@ -50,7 +50,7 @@ export function supabaseVerifier(supabaseUrl: string, anonKey: string, doFetch: 
 }
 
 /** Secrets of outside services a method may read (Supabase → Edge Functions → Secrets). */
-const SERVICE_SECRETS = new Set(['CHECKMOBI_API_KEY']);
+const SERVICE_SECRETS = new Set(['CHECKMOBI_API_KEY', 'RAYNET_API_KEY', 'RAYNET_USERNAME', 'RAYNET_INSTANCE']);
 
 export function createCloudHandler(options: CloudOptions): (request: Request) => Promise<Response> {
 	const env = (name: string): string => {
