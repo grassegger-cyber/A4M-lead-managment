@@ -29,3 +29,6 @@ pglite.lock
 # Generated bundle of the api function (npm run build:api).
 supabase/functions/api/bundle.js
 supabase/.temp
+
+# Impeccable engine binary (downloaded by its launcher)
+.claude/skills/impeccable/scripts/bin/
