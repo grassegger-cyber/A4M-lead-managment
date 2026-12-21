@@ -78,18 +78,24 @@ export const methods: MethodMap = {
 			where.params
 		);
 		// Raynet: how many of the IČO have a record there and with how many we have already dealt.
-		const raynet = (await ctx.db.one<{ inRaynet: number; contacted: number; withCase: number; won: number }>(
+		const raynet = (await ctx.db.one<{ inRaynet: number; contacted: number; withCase: number; won: number; excluded: number }>(
 			`${sel} select count(*)::int as "inRaynet",
 				(count(*) filter (where r.contacted))::int as contacted,
+				(count(*) filter (where r.excluded))::int as excluded,
 				(count(*) filter (where r.bc_open + r.bc_won + r.bc_lost > 0))::int as "withCase",
 				(count(*) filter (where r.bc_won > 0))::int as won
 			 from sel join raynet_ico r on r.ico = sel.ico`,
 			where.params
 		))!;
 		const synced = await ctx.db.one<{ at: string | null }>(`select max(synced_at)::text as at from raynet_ico`);
+		const reasons = await ctx.db.query<{ reason: string; count: number }>(
+			`${sel} select r.excluded_reason as reason, count(*)::int as count
+			 from sel join raynet_ico r on r.ico = sel.ico where r.excluded group by 1 order by 2 desc, 1`,
+			where.params
+		);
 		return {
 			...base,
-			raynet: { ...raynet, syncedAt: synced?.at ?? null },
+			raynet: { ...raynet, reasons, syncedAt: synced?.at ?? null },
 			all: global.all,
 			aresDue: global.due,
 			aresMaxAgeDays: maxAgeDays,

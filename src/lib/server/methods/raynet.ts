@@ -3,6 +3,7 @@
 import type { Ctx, MethodMap } from '../context.ts';
 import { DEFAULT_SERVICES, inTransaction } from '../context.ts';
 import { audit } from '../companies-core.ts';
+import { getSetting } from '../settings-core.ts';
 import { AppError } from '../errors.ts';
 
 const BASE = 'https://app.raynet.cz/api/v2';
@@ -114,23 +115,40 @@ async function storePage(ctx: Ctx, step: Step, rows: Row[], runId: string): Prom
 		const kept = rows.map((r) => ({ id: Number(r.id), ico: normIco(r.regNumber), r })).filter((x) => x.ico && Number.isSafeInteger(x.id));
 		if (!kept.length) return;
 		await ctx.db.run(
-			`insert into raynet_leads (raynet_id, ico, status, phase, owner_name, contact_source, lead_date, converted_on, last_activity_at, run_id)
-			 select t.id, t.ico, t.status, t.phase, t.owner, t.source, t.lead_date::date, t.converted::date, null, $9::timestamptz
-			 from unnest($1::bigint[], $2::char(8)[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
-				as t(id, ico, status, phase, owner, source, lead_date, converted)
+			`insert into raynet_leads (raynet_id, ico, status, phase, owner_name, contact_source, lead_date, converted_on, last_activity_at, run_id, category, updated_on)
+			 select t.id, t.ico, t.status, t.phase, t.owner, t.source, t.lead_date::date, t.converted::date, null, $9::timestamptz, t.category, t.updated::date
+			 from unnest($1::bigint[], $2::char(8)[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $10::text[], $11::text[])
+				as t(id, ico, status, phase, owner, source, lead_date, converted, category, updated)
 			 on conflict (raynet_id) do update set ico = excluded.ico, status = excluded.status, phase = excluded.phase,
 				owner_name = excluded.owner_name, contact_source = excluded.contact_source, lead_date = excluded.lead_date,
-				converted_on = excluded.converted_on, last_activity_at = null, run_id = excluded.run_id`,
+				converted_on = excluded.converted_on, last_activity_at = null, run_id = excluded.run_id,
+				category = excluded.category, updated_on = excluded.updated_on`,
 			[kept.map((x) => x.id), kept.map((x) => x.ico),
 				kept.map((x) => text((x.r.leadPhase as Row | null)?.status) ?? text(x.r.status)),
 				kept.map((x) => text((x.r.leadPhase as Row | null)?.code01)),
 				kept.map((x) => text((x.r.owner as Row | null)?.fullName)),
 				kept.map((x) => text((x.r.contactSource as Row | null)?.value)),
-				kept.map((x) => day(x.r.leadDate)), kept.map((x) => day(x.r.convertDate)), runId]
+				kept.map((x) => day(x.r.leadDate)), kept.map((x) => day(x.r.convertDate)), runId,
+				kept.map((x) => text((x.r.category as Row | null)?.value)),
+				kept.map((x) => day(x.r['rowInfo.updatedAt']) ?? day(x.r['rowInfo.createdAt']) ?? day(x.r.leadDate))]
 		);
 		return;
 	}
 	if (step === 'businessCase') {
+		const cases = rows.map((r) => ({ id: Number(r.id), company: idOf(r.company), r })).filter((x) => x.company && Number.isSafeInteger(x.id));
+		if (cases.length) {
+			await ctx.db.run(
+				`insert into raynet_cases (raynet_id, company_raynet_id, status, losing_category, closed_on, owner_name, run_id)
+				 select t.id, t.company, t.status, t.reason, t.closed::date, t.owner, $7::timestamptz
+				 from unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[], $5::text[], $6::text[]) as t(id, company, status, reason, closed, owner)
+				 on conflict (raynet_id) do update set company_raynet_id = excluded.company_raynet_id, status = excluded.status,
+					losing_category = excluded.losing_category, closed_on = excluded.closed_on, owner_name = excluded.owner_name, run_id = excluded.run_id`,
+				[cases.map((x) => x.id), cases.map((x) => x.company), cases.map((x) => text(x.r.status)),
+					cases.map((x) => text((x.r.losingCategory as Row | null)?.value)),
+					cases.map((x) => day(x.r.validTill) ?? day(x.r['rowInfo.updatedAt']) ?? day(x.r['rowInfo.createdAt'])),
+					cases.map((x) => text((x.r.owner as Row | null)?.fullName)), runId]
+			);
+		}
 		const counts = new Map<number, [number, number, number]>();
 		for (const r of rows) {
 			const company = idOf(r.company);
@@ -183,28 +201,73 @@ async function finishRun(ctx: Ctx, runId: string) {
 	return inTransaction(ctx, async (tx) => {
 		await tx.db.run(`delete from raynet_companies where run_id <> $1::timestamptz`, [runId]);
 		await tx.db.run(`delete from raynet_leads where run_id <> $1::timestamptz`, [runId]);
+		await tx.db.run(`delete from raynet_cases where run_id <> $1::timestamptz`, [runId]);
+		// Which statuses exclude an IČO and for how long: settings (names compared without case).
+		const names = async (key: string) => {
+			const value = await getSetting<unknown>(tx.db, key).catch(() => []);
+			return (Array.isArray(value) ? value : []).map((v) => String(v).trim().toLowerCase()).filter(Boolean);
+		};
+		const phases = await names('raynet.excluding_lead_phases');
+		const categories = await names('raynet.excluding_lead_categories');
+		const reasons = await names('raynet.excluding_lost_reasons');
+		const untouched = await names('raynet.untouched_lead_phases');
+		const rawDays = Number(await getSetting(tx.db, 'raynet.exclusion_valid_days').catch(() => 0));
+		const validDays = Number.isFinite(rawDays) && rawDays > 0 ? Math.floor(rawDays) : 0;
+		const today = tx.now().toISOString().slice(0, 10);
+		const fresh = `($5::int = 0 or m.marked_on is null or m.marked_on >= $6::date - $5::int)`;
+		await tx.db.run(`delete from raynet_marks`);
+		await tx.db.run(
+			`insert into raynet_marks (ico, kind, value, marked_on, owner_name, excluding)
+			 select m.ico, m.kind, m.value, m.marked_on, m.owner_name,
+				${fresh} and lower(m.value) = any(case m.kind when 'lead_phase' then $2::text[] when 'lead_category' then $3::text[] else $4::text[] end)
+			 from (
+				select ico, 'lead_phase' as kind, phase as value, coalesce(updated_on, lead_date) as marked_on, owner_name
+				from raynet_leads where phase is not null and $1::int = 1
+				union all
+				select ico, 'lead_category', category, coalesce(updated_on, lead_date), owner_name from raynet_leads where category is not null
+				union all
+				select c.ico, 'lost_reason', k.losing_category, k.closed_on, k.owner_name
+				from raynet_cases k join raynet_companies c on c.raynet_id = k.company_raynet_id
+				where k.status = 'F_LOST' and k.losing_category is not null
+			 ) m`,
+			[1, phases, categories, reasons, validDays, today]
+		);
 		await tx.db.run(`delete from raynet_ico`);
 		await tx.db.run(
 			`insert into raynet_ico (ico, as_company, as_lead, last_activity_at, bc_open, bc_won, bc_lost, contacted, synced_at)
 			 select ico, bool_or(is_company), bool_or(not is_company), max(last_activity_at),
 				sum(bc_open)::int, sum(bc_won)::int, sum(bc_lost)::int,
-				max(last_activity_at) is not null or sum(bc_open + bc_won + bc_lost) > 0, $1
+				max(last_activity_at) is not null or sum(bc_open + bc_won + bc_lost) > 0 or bool_or(worked), $1
 			 from (
-				select ico, true as is_company, last_activity_at, bc_open, bc_won, bc_lost from raynet_companies
+				select ico, true as is_company, last_activity_at, bc_open, bc_won, bc_lost, false as worked from raynet_companies
 				union all
-				select ico, false, last_activity_at, 0, 0, 0 from raynet_leads
+				select ico, false, last_activity_at, 0, 0, 0, phase is not null and lower(phase) <> all($2::text[]) from raynet_leads
 			 ) u group by ico`,
-			[tx.now()]
+			[tx.now(), untouched]
 		);
-		const summary = (await tx.db.one<{ raynet: number; matched: number; contacted: number }>(
+		// The latest status of the IČO and the latest one that excludes it.
+		await tx.db.run(
+			`update raynet_ico r set status_text = l.value, status_on = l.marked_on
+			 from (select distinct on (ico) ico, value, marked_on from raynet_marks
+				order by ico, marked_on desc nulls last, (kind = 'lead_phase') desc, id desc) l
+			 where l.ico = r.ico`
+		);
+		await tx.db.run(
+			`update raynet_ico r set excluded = true, excluded_reason = l.value, excluded_on = l.marked_on
+			 from (select distinct on (ico) ico, value, marked_on from raynet_marks where excluding
+				order by ico, marked_on desc nulls last, id desc) l
+			 where l.ico = r.ico`
+		);
+		const summary = (await tx.db.one<{ raynet: number; matched: number; contacted: number; excluded: number }>(
 			`select count(*)::int as raynet,
 				(count(*) filter (where exists (select 1 from companies c where c.ico = r.ico)))::int as matched,
-				(count(*) filter (where r.contacted and exists (select 1 from companies c where c.ico = r.ico)))::int as contacted
+				(count(*) filter (where r.contacted and exists (select 1 from companies c where c.ico = r.ico)))::int as contacted,
+				(count(*) filter (where r.excluded and exists (select 1 from companies c where c.ico = r.ico)))::int as excluded
 			 from raynet_ico r`
 		))!;
 		await audit(tx, 'raynet.synced', {
 			entity: 'raynet',
-			description: `Načteno z Raynetu: ${summary.raynet} IČO, z toho ${summary.matched} v databázi a u ${summary.contacted} z nich jsme už jednali`,
+			description: `Načteno z Raynetu: ${summary.raynet} IČO, z toho ${summary.matched} v databázi a u ${summary.contacted} z nich jsme už jednali, ${summary.excluded} je vyřazených`,
 			details: summary
 		});
 		return summary;

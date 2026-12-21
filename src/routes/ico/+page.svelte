@@ -44,6 +44,9 @@
 	import type { ListState } from './filters';
 
 	interface Row {
+		raynet_status?: string | null;
+		raynet_status_on?: string | null;
+		raynet_excluded?: boolean;
 		ico: string;
 		name: string | null;
 		subject_type: string | null;
@@ -86,7 +89,7 @@
 	const DETAIL_PARAM = 'detail';
 	/** Narrower than this the detail does not fit beside the list and opens as a page. */
 	const SPLIT_MIN_WIDTH = 1180;
-	const COLUMNS_STORAGE_KEY = 'ico-list-columns-v3';
+	const COLUMNS_STORAGE_KEY = 'ico-list-columns-v4';
 
 	let form = $state<ListState>(parseQuery(page.url.searchParams));
 	let result = $state<ListResult | null>(null);
@@ -323,6 +326,7 @@
 		{ key: 'phone_2', label: 'Telefon 2', on: true },
 		{ key: 'phone_3', label: 'Telefon 3', on: true },
 		{ key: 'operators', label: 'Operátor', on: true },
+		{ key: 'raynet_status', label: 'Status v Raynetu', on: true },
 		{ key: 'cohort_code', label: 'Poslední várka', on: true },
 		{ key: 'ownership_ends_on', label: 'Konec ochrany', sortable: true, on: true },
 		{ key: 'region_name', label: 'Kraj', sortable: true, on: true },
@@ -688,6 +692,8 @@
 					label="Raynet"
 					placeholder="Vše"
 					options={[
+						{ value: 'not_excluded', label: 'Nevyřazené podle Raynetu' },
+						{ value: 'excluded', label: 'Vyřazené podle Raynetu' },
 						{ value: 'not_contacted', label: 'Ještě jsme nejednali' },
 						{ value: 'contacted', label: 'Už jsme jednali' },
 						{ value: 'not_in', label: 'Není v Raynetu' },
@@ -855,6 +861,10 @@
 						{:else if column.key === 'phone_2' || column.key === 'phone_3'}
 							{@const text = formatPhone(row.phones?.[column.key === 'phone_2' ? 1 : 2] ?? null)}
 							<span class="num" class:none={text === '—'}>{text}</span>
+						{:else if column.key === 'raynet_status'}
+							{#if row.raynet_status}
+								<span class:raynet-out={row.raynet_excluded} title={row.raynet_excluded ? 'Vyřazeno podle Raynetu' : undefined}>{row.raynet_status}</span>{#if row.raynet_status_on}<span class="none">&nbsp;· {formatDate(row.raynet_status_on)}</span>{/if}
+							{:else}<span class="none">—</span>{/if}
 						{:else if column.key === 'operators'}
 							{@const text = operatorsText(row)}
 							<span class:none={text === '—'}>{text}</span>
@@ -1224,6 +1234,10 @@
 	}
 	.none {
 		color: var(--text-3);
+	}
+	.raynet-out {
+		color: var(--danger, #b42318);
+		font-weight: 600;
 	}
 
 	@media (max-width: 1366px) {

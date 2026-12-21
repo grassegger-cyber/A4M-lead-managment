@@ -37,7 +37,7 @@
 		years: { year: number; count: number }[];
 		regions: { code: string; count: number }[];
 		districts: { code: string; name: string | null; regionCode: string | null; count: number }[];
-		raynet: { inRaynet: number; contacted: number; withCase: number; won: number; syncedAt: string | null };
+		raynet: { inRaynet: number; contacted: number; withCase: number; won: number; excluded: number; reasons: { reason: string; count: number }[]; syncedAt: string | null };
 	}
 
 	let stats = $state<Stats | null>(null);
@@ -50,6 +50,7 @@
 		{ key: 'active', label: 'Aktivní IČO', apply: (f: ListState) => (f.icoValid = 'yes') },
 		{ key: 'notVf', label: 'Operátor mimo Vodafone', apply: (f: ListState) => (f.operator = ['O2', 'TM', 'jiny']) },
 		{ key: 'fresh', label: 'Ještě jsme nejednali', apply: (f: ListState) => (f.raynet = 'not_contacted') },
+		{ key: 'notOut', label: 'Nevyřazené v Raynetu', apply: (f: ListState) => (f.raynet = 'not_excluded') },
 		{ key: 'po', label: 'Jen PO', apply: (f: ListState) => (f.subjectType = ['PO']) },
 		{ key: 'fo', label: 'Jen FO', apply: (f: ListState) => (f.subjectType = ['FO']) }
 	] as const;
@@ -63,8 +64,11 @@
 
 	function toggleRule(key: RuleKey) {
 		if (rules.includes(key)) rules = rules.filter((k) => k !== key);
-		// PO and FO exclude each other.
-		else rules = [...rules.filter((k) => !((key === 'po' && k === 'fo') || (key === 'fo' && k === 'po'))), key];
+		// PO and FO exclude each other, and so do the two rules over Raynet (one filter field).
+		else {
+			const pairs: RuleKey[][] = [['po', 'fo'], ['fresh', 'notOut']];
+			rules = [...rules.filter((k) => !pairs.some((p) => p.includes(key) && p.includes(k))), key];
+		}
 		load();
 	}
 
@@ -136,7 +140,9 @@
 								{ label: 'Už jsme jednali', count: s.raynet.contacted },
 								{ label: 'Byl obchodní případ', count: s.raynet.withCase, sub: true },
 								{ label: 'Vyhraný obchodní případ', count: s.raynet.won, sub: true },
-								{ label: 'Ještě jsme nejednali', count: s.total - s.raynet.contacted }
+								{ label: 'Ještě jsme nejednali', count: s.total - s.raynet.contacted },
+								{ label: 'Vyřazeno podle Raynetu', count: s.raynet.excluded },
+								...s.raynet.reasons.map((r) => ({ label: r.reason, count: r.count, sub: true }))
 							]
 						}
 					]
@@ -242,7 +248,7 @@
 
 	// ---------- Raynet: reading where we have already dealt ----------
 	const STEP_NAMES: Record<string, string> = { company: 'firmy', lead: 'leady', businessCase: 'obchodní případy', activity: 'aktivity' };
-	type SyncStep = { runId: string; step: string; offset: number; total: number; done: boolean; summary?: { raynet: number; matched: number; contacted: number } };
+	type SyncStep = { runId: string; step: string; offset: number; total: number; done: boolean; summary?: { raynet: number; matched: number; contacted: number; excluded?: number } };
 	let syncing = $state(false);
 	let syncText = $state('');
 	async function syncRaynet() {

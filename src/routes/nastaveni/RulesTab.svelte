@@ -23,7 +23,7 @@
 	let search = $state('');
 	let onlyChanged = $state(false);
 	/** Groups of the simple model (14. 12. 2026); the rest belongs to the earlier process and stays hidden. */
-	const CURRENT_GROUPS = ['batch', 'import', 'ownership', 'ares', 'checkmobi', 'list'];
+	const CURRENT_GROUPS = ['batch', 'import', 'ownership', 'ares', 'checkmobi', 'raynet_status', 'list'];
 	let showOlder = $state(false);
 
 	// Pending confirm: what will be written for which setting.

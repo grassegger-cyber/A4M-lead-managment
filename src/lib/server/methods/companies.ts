@@ -63,8 +63,8 @@ export interface CompanyFilter {
 	icoValid: 'yes' | 'no' | 'unknown' | null;
 	/** 'yes' = has at least one phone number, 'no' = has none. */
 	hasPhone: 'yes' | 'no' | null;
-	/** By Raynet: 'contacted' (completed activity or business case), 'not_contacted', 'in' (any record), 'not_in'. */
-	raynet: 'contacted' | 'not_contacted' | 'in' | 'not_in' | null;
+	/** By Raynet: 'contacted', 'not_contacted', 'in' (any record), 'not_in', 'excluded' (a status that excludes), 'not_excluded'. */
+	raynet: 'contacted' | 'not_contacted' | 'in' | 'not_in' | 'excluded' | 'not_excluded' | null;
 	/** Answer of the robot within the batches chosen in cohortId (or any batch): outcome keys, NONE = no answer yet. */
 	robotOutcome: string[];
 	/** Information that was never verified: 'state', 'phone' (no number with a verified operator), 'ico'. */
@@ -154,7 +154,7 @@ export function parseFilter(args: any): CompanyFilter {
 		f.neverReturn === true || f.neverReturn === 'yes' ? true : f.neverReturn === false || f.neverReturn === 'no' ? false : null;
 	const hasPhone = f.hasPhone === 'yes' || f.hasPhone === 'no' ? f.hasPhone : null;
 	if (f.hasPhone !== undefined && f.hasPhone !== null && f.hasPhone !== '' && hasPhone === null) invalid('kontakt');
-	const raynet = ['contacted', 'not_contacted', 'in', 'not_in'].includes(f.raynet as string) ? (f.raynet as CompanyFilter['raynet']) : null;
+	const raynet = ['contacted', 'not_contacted', 'in', 'not_in', 'excluded', 'not_excluded'].includes(f.raynet as string) ? (f.raynet as CompanyFilter['raynet']) : null;
 	if (f.raynet !== undefined && f.raynet !== null && f.raynet !== '' && raynet === null) invalid('Raynet');
 	const year = (value: unknown, what: string): number | null => {
 		if (value === null || value === undefined || value === '') return null;
@@ -298,6 +298,8 @@ export function buildWhere(filter: CompanyFilter): Where {
 	if (filter.raynet === 'not_contacted') conditions.push('not exists (select 1 from raynet_ico ri where ri.ico = c.ico and ri.contacted)');
 	if (filter.raynet === 'in') conditions.push('exists (select 1 from raynet_ico ri where ri.ico = c.ico)');
 	if (filter.raynet === 'not_in') conditions.push('not exists (select 1 from raynet_ico ri where ri.ico = c.ico)');
+	if (filter.raynet === 'excluded') conditions.push('exists (select 1 from raynet_ico ri where ri.ico = c.ico and ri.excluded)');
+	if (filter.raynet === 'not_excluded') conditions.push('not exists (select 1 from raynet_ico ri where ri.ico = c.ico and ri.excluded)');
 	if (filter.unverified.includes('state')) conditions.push('c.state_verified_at is null');
 	if (filter.unverified.includes('ico')) conditions.push('c.ico_verified_at is null');
 	if (filter.unverified.includes('phone')) {
@@ -498,7 +500,8 @@ export const methods: MethodMap = {
 			`select c.*, r.name as sales_rep_name, co.code as cohort_code,
 				ph.primary_phone, ph.primary_operator, coalesce(ph.operators, '{}') as operators,
 				coalesce(ph.phones, '{}') as phones,
-				coalesce(ph.phone_count, 0) as phone_count, ph.phone_added_at, ph.phone_verified_at
+				coalesce(ph.phone_count, 0) as phone_count, ph.phone_added_at, ph.phone_verified_at,
+				ri.status_text as raynet_status, ri.status_on as raynet_status_on, coalesce(ri.excluded, false) as raynet_excluded
 			 from (
 				select ${LIST_COLUMNS}, c.name_search, c.updated_at
 				from companies c ${where.sql}
@@ -506,6 +509,7 @@ export const methods: MethodMap = {
 			 ) c
 			 left join sales_reps r on r.id = c.sales_rep_id
 			 left join cohorts co on co.id = c.cohort_id
+			 left join raynet_ico ri on ri.ico = c.ico
 			 left join lateral (
 				select (array_agg(p.phone order by p.is_primary desc, p.id))[1] as primary_phone,
 					(array_agg(p.operator order by p.is_primary desc, p.id))[1] as primary_operator,
@@ -621,7 +625,29 @@ export const methods: MethodMap = {
 			 where m.ico = $1 order by coalesce(co.sent_on, co.created_at::date) desc, m.cohort_id desc`,
 			[ico]
 		);
-		return { company, phones, history, assignments, transitions, overrides, changes, batches };
+		// What Raynet says about the IČO (read every morning): summary, every status with its day, owners.
+		const raynetSummary = await ctx.db.one(
+			`select as_company, as_lead, last_activity_at, bc_open, bc_won, bc_lost, contacted, status_text, status_on,
+				excluded, excluded_reason, excluded_on, synced_at from raynet_ico where ico = $1`,
+			[ico]
+		);
+		const raynetMarks = raynetSummary
+			? await ctx.db.query(
+					`select id::int as id, kind, value, marked_on, owner_name, excluding from raynet_marks where ico = $1
+					 order by marked_on desc nulls last, id desc`,
+					[ico]
+				)
+			: [];
+		const raynetOwners = raynetSummary
+			? await ctx.db.query<{ owner_name: string }>(
+					`select distinct owner_name from (
+						select owner_name from raynet_companies where ico = $1 union all select owner_name from raynet_leads where ico = $1
+					 ) o where owner_name is not null order by 1`,
+					[ico]
+				)
+			: [];
+		const raynet = raynetSummary ? { ...raynetSummary, marks: raynetMarks, owners: raynetOwners.map((o) => o.owner_name) } : null;
+		return { company, phones, history, assignments, transitions, overrides, changes, batches, raynet };
 	},
 
 	/**

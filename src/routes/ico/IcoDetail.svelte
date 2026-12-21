@@ -199,7 +199,24 @@
 		transitions: TransitionOption[];
 		overrides: Override[];
 		batches?: BatchRow[];
+		raynet?: RaynetInfo | null;
 	}
+	interface RaynetInfo {
+		as_company: boolean;
+		as_lead: boolean;
+		last_activity_at: string | null;
+		bc_open: number;
+		bc_won: number;
+		bc_lost: number;
+		contacted: boolean;
+		excluded: boolean;
+		excluded_reason: string | null;
+		excluded_on: string | null;
+		synced_at: string | null;
+		owners: string[];
+		marks: { id: number; kind: string; value: string; marked_on: string | null; owner_name: string | null; excluding: boolean }[];
+	}
+	const MARK_KIND: Record<string, string> = { lead_phase: 'Fáze leadu', lead_category: 'Kategorie leadu', lost_reason: 'Důvod prohry' };
 	interface Options {
 		reps: { id: number; name: string; siebel_login: string | null; active: boolean }[];
 		pools: { free: string[]; releaseTargets: string[] };
@@ -448,6 +465,34 @@
 		</ul>
 	{:else}
 		<p class="text-muted">IČO zatím nebylo v žádné várce.</p>
+	{/if}
+{/snippet}
+
+{#snippet raynetBlock(r: RaynetInfo | null | undefined)}
+	<h3>Raynet</h3>
+	{#if !r}
+		<p class="text-muted">V Raynetu není firma ani lead s tímto IČO.</p>
+	{:else}
+		{#if r.excluded}
+			<p class="raynet-excluded">Vyřazeno podle Raynetu: {r.excluded_reason}{#if r.excluded_on}&nbsp;({formatDate(r.excluded_on)}){/if}</p>
+		{/if}
+		<p>
+			{[r.as_company ? 'firma' : '', r.as_lead ? 'lead' : ''].filter(Boolean).join(' a ')}
+			<span class="text-muted">&nbsp;· {r.contacted ? 'už jsme jednali' : 'zatím bez jednání'}{#if r.last_activity_at}, poslední aktivita {formatDate(r.last_activity_at)}{/if}{#if r.owners.length}&nbsp;· vlastník {r.owners.join(', ')}{/if}</span>
+		</p>
+		{#if r.bc_open + r.bc_won + r.bc_lost > 0}
+			<p class="text-muted">Obchodní případy: otevřené {r.bc_open}, vyhrané {r.bc_won}, prohrané {r.bc_lost}</p>
+		{/if}
+		{#if r.marks.length}
+			<ul class="items batches">
+				{#each r.marks as m (m.id)}
+					<li>
+						<p><strong class:raynet-out={m.excluding}>{m.value}</strong><span class="text-muted">&nbsp;· {MARK_KIND[m.kind] ?? m.kind}</span></p>
+						<p class="text-muted">{m.marked_on ? `označeno ${formatDate(m.marked_on)}` : 'bez data'}{#if m.owner_name}&nbsp;· {m.owner_name}{/if}{#if m.excluding}&nbsp;· vyřazuje{/if}</p>
+					</li>
+				{/each}
+			</ul>
+		{/if}
 	{/if}
 {/snippet}
 
@@ -818,6 +863,7 @@
 			<div class="sheet body">
 				<section aria-label="Vlastnictví">{@render ownership(company)}</section>
 				<section aria-label="Telefony">{@render phonesList(detail.phones)}</section>
+				<section aria-label="Raynet">{@render raynetBlock(detail.raynet)}</section>
 				<section aria-label="Várky">{@render batchesList(detail.batches ?? [])}</section>
 				{#if hasReturnData(company, detail.overrides)}<section aria-label="Návrat a karanténa">{@render returns(company, detail.overrides)}</section>{/if}
 				<section aria-label="Historie stavů">{@render historyList(detail.history)}</section>
@@ -835,6 +881,7 @@
 					{#if hasReturnData(company, detail.overrides)}<section class="plate panel-pad" aria-label="Návrat a karanténa">{@render returns(company, detail.overrides)}</section>{/if}
 				</div>
 				<div class="col">
+					<section class="plate panel-pad" aria-label="Raynet">{@render raynetBlock(detail.raynet)}</section>
 					<section class="plate panel-pad" aria-label="Várky">{@render batchesList(detail.batches ?? [])}</section>
 					<section class="plate panel-pad" aria-label="Historie stavů">{@render historyList(detail.history)}</section>
 					<section class="plate panel-pad" aria-label="Historie údajů">{@render changesList(detail.changes ?? [])}</section>
@@ -1310,5 +1357,12 @@
 	}
 	.batches p {
 		margin: 0;
+	}
+	.raynet-excluded {
+		color: var(--danger, #b42318);
+		font-weight: 600;
+	}
+	.raynet-out {
+		color: var(--danger, #b42318);
 	}
 </style>

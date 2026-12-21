@@ -46,6 +46,7 @@ const GROUP_LABELS: Record<string, string> = {
 	rotation: 'Rotace',
 	allocation: 'Přidělování leadů',
 	raynet: 'Raynet',
+	raynet_status: 'Raynet – vyřazovací statusy',
 	metrics: 'Měření',
 	logs: 'Logy',
 	jobs: 'Úlohy',

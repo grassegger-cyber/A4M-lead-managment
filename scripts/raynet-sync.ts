@@ -59,6 +59,11 @@ try {
 	// Phases of the leads as Raynet names them (names of phases only, with counts).
 	const phases = await sql`select coalesce(phase, '(bez fáze)') as phase, coalesce(status, '?') as status, count(*)::int as n,
 		min(lead_date)::text as od, max(lead_date)::text as "do" from raynet_leads group by 1, 2 order by 3 desc limit 60`;
+	const marks = await sql`select m.kind, m.value, count(*)::int as n, (count(*) filter (where m.excluding))::int as vyrazuje,
+		(count(*) filter (where exists (select 1 from companies c where c.ico = m.ico)))::int as v_databazi,
+		min(m.marked_on)::text as od, max(m.marked_on)::text as "do" from raynet_marks m group by 1, 2 order by 1, 3 desc`;
+	console.log('Statusy (druh | hodnota | počet | z toho vyřazuje | v databázi | označeno od až do):');
+	for (const r of marks) console.log(`  ${r.kind} | ${r.value} | ${r.n} | ${r.vyrazuje} | ${r.v_databazi} | ${r.od ?? '-'} až ${r.do ?? '-'}`);
 	console.log('Fáze leadů (fáze | stav | počet | první až poslední datum leadu):');
 	for (const r of phases) console.log(`  ${r.phase} | ${r.status} | ${r.n} | ${r.od ?? '-'} až ${r.do ?? '-'}`);
 } finally {
