@@ -24,6 +24,7 @@
 		ares: { due: number; maxAgeDays: number };
 		operator: { due: number; maxAgeDays: number };
 		raynet: { syncedAt: string | null; contacted: number; excluded: number; validDays: number; ending: { day: string; count: number }[] };
+		leads: { handed: number; called: number };
 		protectionEnds: { day: string; cohortId: number | null; cohortName: string | null; count: number }[];
 		lastImport: { at: string; name: string | null } | null;
 		lastAudit: { id: number; at: string; actor_name: string | null; action: string; description: string | null }[];
@@ -189,7 +190,13 @@
 				})
 			},
 			{ label: 'Na ochraně', value: d.held, href: icoHref((f) => (f.state = ['superuser'])) },
-			{ label: 'Vyřazeno podle Raynetu', value: home.raynet.excluded, href: icoHref((f) => (f.raynet = 'excluded')) }
+			{ label: 'Vyřazeno podle Raynetu', value: home.raynet.excluded, href: icoHref((f) => (f.raynet = 'excluded')) },
+			...(home.leads.handed > 0
+				? [
+						{ label: 'Leadů založeno v Raynetu', value: home.leads.handed, href: '/davky', note: 'z várek, podrobně u každé várky' },
+						{ label: 'Z nich voláno', value: home.leads.called, href: '/davky' }
+					]
+				: [])
 		];
 	});
 

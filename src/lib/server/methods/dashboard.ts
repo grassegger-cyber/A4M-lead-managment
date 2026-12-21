@@ -63,6 +63,7 @@ export const methods: MethodMap = {
 	 * → { today, horizonDays, db: { total, active, withPhone, ready, readyFresh, held, missingInSiebel },
 	 *     ares: { due, maxAgeDays }, operator: { due, maxAgeDays },
 	 *     raynet: { syncedAt, contacted, excluded, validDays, ending: [{ day, count }] },
+	 *     leads: { handed, called },
 	 *     protectionEnds: [{ day, cohortId, cohortName, count }], lastImport: { at, name } | null, lastAudit }
 	 */
 	'dashboard.home': async (ctx) => {
@@ -116,6 +117,17 @@ export const methods: MethodMap = {
 			 group by 1, 2 order by 1, 2`,
 			[today, HORIZON_DAYS]
 		);
+		// Leads the application created in Raynet from the batches, and how many of them were called.
+		const untouchedRaw = await getSetting<unknown>(ctx.db, 'raynet.untouched_lead_phases').catch(() => []);
+		const untouched = Array.isArray(untouchedRaw) ? untouchedRaw.map(String) : [];
+		const leads = (await ctx.db.one<{ handed: number; called: number }>(
+			`select count(*)::int as handed,
+				(count(*) filter (where l.raynet_id is not null and (l.last_activity_at is not null or l.converted_on is not null
+					or (l.phase is not null and not (l.phase = any($1::text[]))))))::int as called
+			 from cohort_members m left join raynet_leads l on l.raynet_id = m.raynet_lead_id
+			 where m.raynet_lead_id is not null`,
+			[untouched]
+		))!;
 		const imports = await lastImports(ctx, 1);
 		const lastAudit = await ctx.db.query(
 			`select id::int as id, at, actor_name, action, description from audit_log order by at desc, id desc limit 6`
@@ -127,6 +139,7 @@ export const methods: MethodMap = {
 			ares: { due: aresDue, maxAgeDays: aresMaxAgeDays },
 			operator: { due: operatorDue, maxAgeDays: phoneCheck.maxAgeDays },
 			raynet: { ...raynet, validDays, ending },
+			leads,
 			protectionEnds,
 			lastImport: (imports?.[0] as { at: string; name: string | null } | undefined) ?? null,
 			lastAudit

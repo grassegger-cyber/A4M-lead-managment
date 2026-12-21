@@ -1,5 +1,5 @@
-// raynet.* methods: reading from Raynet CRM (REST API v2). The only write is raynet.testLead: one
-// clearly named trial lead, to find out whether the key may create leads.
+// raynet.* methods: reading from Raynet CRM (REST API v2) and the only write to it: new leads of a
+// batch (raynet.leadsCreateNext, after one confirmation) and one trial lead (raynet.testLead).
 // Secrets (Supabase → Edge Functions → Secrets): RAYNET_API_KEY, RAYNET_USERNAME, RAYNET_INSTANCE.
 import type { Ctx, MethodMap } from '../context.ts';
 import { DEFAULT_SERVICES, inTransaction } from '../context.ts';
@@ -277,6 +277,59 @@ async function finishRun(ctx: Ctx, runId: string) {
 	});
 }
 
+function leadCohortId(args: unknown): number {
+	const id = Math.floor(Number((args as Row | null)?.cohortId));
+	if (!Number.isInteger(id) || id < 1) throw new AppError('cohort_id_invalid', 'Chybí číslo várky.');
+	return id;
+}
+
+/**
+ * Members of batch $1 the robot did not answer NE about and that we still hold, each with its main
+ * mobile number and what stands in the way of a lead. A lead is made from: an active IČO, a mobile
+ * number with a verified operator, no Vodafone number, no record in Raynet yet.
+ */
+const LEAD_CANDIDATES = `
+	select m.ico, c.name, c.subject_type, ph.phone, ph.operator,
+		m.raynet_lead_id is not null as created,
+		(c.ico_valid is false or c.state = 'neaktivni_ico') as inactive,
+		exists (select 1 from company_phones vp where vp.ico = m.ico and vp.operator = 'VF') as has_vf,
+		exists (select 1 from raynet_ico ri where ri.ico = m.ico) as in_raynet
+	from cohort_members m
+	join companies c on c.ico = m.ico
+	left join lateral (
+		select p.phone, p.operator from company_phones p
+		where p.ico = m.ico and p.phone ~ '^\\+420[67][0-9]{8}$'
+		order by (p.operator is null), p.is_primary desc, p.id limit 1
+	) ph on true
+	where m.cohort_id = $1 and m.robot_outcome in ('owned', 'missing_in_siebel') and m.removed_on is null`;
+const LEAD_READY = `not created and not inactive and phone is not null and not has_vf and operator is not null and not in_raynet`;
+
+/** Code lists of Raynet a lead needs, and the user the key belongs to (the owner of new leads). */
+async function leadCodelists(ctx: Ctx) {
+	const { services, headers } = credentials(ctx);
+	const get = async (path: string): Promise<Row[]> => {
+		let response: Response;
+		try {
+			response = await services.fetch(`${BASE}/${path}`, { headers });
+		} catch {
+			throw new AppError('raynet_unavailable', 'Raynet teď neodpovídá. Zkuste to za chvíli znovu.', 503);
+		}
+		if (response.status === 401) throw new AppError('raynet_unauthorized', 'Raynet odmítl přihlášení (klíč, e-mail nebo název instance).', 503);
+		if (!response.ok) throw new AppError('raynet_failed', `Raynet vrátil chybu ${response.status}.`, 503);
+		const body = (await response.json().catch(() => null)) as { data?: unknown } | null;
+		return Array.isArray(body?.data) ? (body!.data as Row[]) : [];
+	};
+	const items = async (path: string) => (await get(`${path}/`)).map((x) => ({ id: Number(x.id), name: String(x.code01 ?? '') }));
+	const username = (services.secret('RAYNET_USERNAME') ?? '').trim().toLowerCase();
+	const me = (await get('userAccount/?offset=0&limit=1000')).find((u) => String(u.username ?? '').trim().toLowerCase() === username);
+	return {
+		ownerId: me ? (idOf(me.person) ?? null) : null,
+		category: await items('leadCategory'),
+		contactSource: await items('contactSource'),
+		territory: await items('territory')
+	};
+}
+
 export const methods: MethodMap = {
 	/**
 	 * One step of a run that reads Raynet: one page of one list. The browser calls it in a loop.
@@ -418,5 +471,161 @@ export const methods: MethodMap = {
 			readBack,
 			codelists
 		};
+	},
+
+	/**
+	 * What would go to Raynet from a batch: counts of the IČO that qualify and why the others do
+	 * not, a sample, and the sources of contact to choose from. Reads only.
+	 * args: { cohortId } → { cohort, counts, sample, contactSources, defaultSource, ownerFound, created }
+	 */
+	'raynet.leadsPreview': async (ctx, args) => {
+		const cohortId = leadCohortId(args);
+		const cohort = await ctx.db.one<{ name: string }>(`select code as name from cohorts where id = $1`, [cohortId]);
+		if (!cohort) throw new AppError('cohort_not_found', `Várka č. ${cohortId} neexistuje.`, 404);
+		const counts = (await ctx.db.one<Record<string, number>>(
+			`select count(*)::int as candidates,
+				(count(*) filter (where created))::int as created,
+				(count(*) filter (where not created and inactive))::int as inactive,
+				(count(*) filter (where not created and not inactive and phone is null))::int as "noMobile",
+				(count(*) filter (where not created and not inactive and phone is not null and has_vf))::int as vodafone,
+				(count(*) filter (where not created and not inactive and phone is not null and not has_vf and operator is null))::int as "operatorUnknown",
+				(count(*) filter (where not created and not inactive and phone is not null and not has_vf and operator is not null and in_raynet))::int as "inRaynet",
+				(count(*) filter (where ${LEAD_READY}))::int as ready
+			 from (${LEAD_CANDIDATES}) x`,
+			[cohortId]
+		))!;
+		const sample = await ctx.db.query(
+			`select ico, name, phone, subject_type, operator from (${LEAD_CANDIDATES}) x where ${LEAD_READY} order by ico limit 8`,
+			[cohortId]
+		);
+		const lists = await leadCodelists(ctx);
+		const stored = await getSetting<unknown>(ctx.db, 'raynet.lead_contact_source').catch(() => null);
+		return {
+			cohort: { id: cohortId, name: cohort.name },
+			counts,
+			sample,
+			contactSources: lists.contactSource.map((i) => i.name),
+			defaultSource: typeof stored === 'string' && lists.contactSource.some((i) => i.name === stored) ? stored : null,
+			ownerFound: lists.ownerId !== null
+		};
+	},
+
+	/**
+	 * Creates the next leads of a batch in Raynet (the browser asked for one confirmation of the
+	 * whole batch before the first call). Only the allowed fields go out: IČO, name, phone,
+	 * category, territory, source of contact, owner (the user of the key) and the topic (name of
+	 * the batch). The id of every lead is stored right after Raynet confirms it.
+	 * args: { cohortId, contactSource, limit? } → { created, failed, remaining, error }
+	 */
+	'raynet.leadsCreateNext': async (ctx, args) => {
+		const cohortId = leadCohortId(args);
+		const limit = Math.min(25, Math.max(1, Math.floor(Number((args as Row)?.limit ?? 15)) || 15));
+		const sourceName = String((args as Row)?.contactSource ?? '').trim();
+		const cohort = await ctx.db.one<{ name: string }>(`select code as name from cohorts where id = $1`, [cohortId]);
+		if (!cohort) throw new AppError('cohort_not_found', `Várka č. ${cohortId} neexistuje.`, 404);
+		const lists = await leadCodelists(ctx);
+		if (lists.ownerId === null) throw new AppError('raynet_owner_missing', 'V Raynetu se nenašel uživatel, kterému patří API klíč; leady nemají komu patřit.', 409);
+		const source = lists.contactSource.find((i) => i.name === sourceName);
+		if (!source) throw new AppError('raynet_source_missing', 'Vyberte zdroj kontaktu, který v Raynetu existuje.');
+		const mapOf = async (key: string) => {
+			const value = await getSetting<unknown>(ctx.db, key).catch(() => null);
+			return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, string>) : {};
+		};
+		const categoryMap = await mapOf('raynet.lead_category_map');
+		const territoryMap = await mapOf('raynet.lead_territory_map');
+		const idByName = (items: { id: number; name: string }[], name: string | undefined) => (name ? items.find((i) => i.name === name)?.id : undefined);
+		const next = await ctx.db.query<{ ico: string; name: string | null; phone: string; subject_type: string | null; operator: string }>(
+			`select ico, name, phone, subject_type, operator from (${LEAD_CANDIDATES}) x where ${LEAD_READY} order by ico limit ${limit}`,
+			[cohortId]
+		);
+		const { services, headers } = credentials(ctx);
+		let created = 0;
+		let failed = 0;
+		let error: string | null = null;
+		for (const row of next) {
+			const body: Record<string, unknown> = {
+				topic: cohort.name,
+				priority: 'DEFAULT',
+				companyName: row.name?.trim() || row.ico,
+				regNumber: row.ico,
+				contactInfo: { tel1: row.phone },
+				owner: lists.ownerId,
+				contactSource: source.id
+			};
+			const category = idByName(lists.category, categoryMap[row.subject_type ?? '']);
+			const territory = idByName(lists.territory, territoryMap[row.operator]);
+			if (category) body.category = category;
+			if (territory) body.territory = territory;
+			let response: Response;
+			try {
+				response = await services.fetch(`${BASE}/lead/`, { method: 'PUT', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+			} catch {
+				error = 'Raynet neodpověděl';
+				break;
+			}
+			const answer = (await response.json().catch(() => null)) as { data?: { id?: number }; message?: string } | null;
+			const leadId = Number(answer?.data?.id);
+			if (!response.ok || !Number.isSafeInteger(leadId) || leadId < 1) {
+				failed++;
+				// The kind of the error only, never the record.
+				error = response.status === 429 ? 'Denní limit dotazů do Raynetu je vyčerpaný' : `Raynet vrátil chybu ${response.status}${answer?.message ? ` (${String(answer.message).slice(0, 60)})` : ''}`;
+				break;
+			}
+			await ctx.db.run(`update cohort_members set raynet_lead_id = $3, raynet_lead_at = $4 where cohort_id = $1 and ico = $2`, [cohortId, row.ico, leadId, ctx.now()]);
+			created++;
+		}
+		const remaining = (await ctx.db.one<{ n: number }>(`select count(*)::int as n from (${LEAD_CANDIDATES}) x where ${LEAD_READY}`, [cohortId]))!.n;
+		if (created) {
+			await ctx.db.run(`update settings set value = to_jsonb($1::text) where key = 'raynet.lead_contact_source'`, [source.name]);
+			await audit(ctx, 'raynet.leads_created', {
+				entity: 'cohort',
+				entityId: cohortId,
+				description: `Raynet: založeno ${created} leadů várky „${cohort.name}“ (zdroj ${source.name})`,
+				details: { created, failed, remaining, contactSource: source.name }
+			});
+		}
+		return { created, failed, remaining: error ? 0 : remaining, left: remaining, error };
+	},
+
+	/**
+	 * How far the calling got with the IČO of a batch that went to Raynet. A lead is the one the
+	 * application created, or (leads imported by hand) the newest lead of the IČO dated from the
+	 * day the answer of the robot came. Data are as fresh as the last reading of Raynet.
+	 * args: { cohortId } → { handed, waitingForSync, called, notCalled, converted, withCase, won, phases, syncedAt }
+	 */
+	'raynet.cohortOutreach': async (ctx, args) => {
+		const cohortId = leadCohortId(args);
+		const untouchedRaw = await getSetting<unknown>(ctx.db, 'raynet.untouched_lead_phases').catch(() => []);
+		const untouched = Array.isArray(untouchedRaw) ? untouchedRaw.map(String) : [];
+		const leads = `
+			select m.ico, m.raynet_lead_id, l.raynet_id, l.phase, l.status, l.converted_on, l.last_activity_at
+			from cohort_members m
+			join cohorts co on co.id = m.cohort_id
+			left join lateral (
+				select rl.* from raynet_leads rl
+				where (m.raynet_lead_id is not null and rl.raynet_id = m.raynet_lead_id)
+					or (m.raynet_lead_id is null and rl.ico = m.ico and co.result_on is not null and rl.lead_date >= co.result_on)
+				order by rl.lead_date desc nulls last, rl.raynet_id desc limit 1
+			) l on true
+			where m.cohort_id = $1 and (m.raynet_lead_id is not null or l.raynet_id is not null)`;
+		const called = `(x.raynet_id is not null and (x.last_activity_at is not null or x.converted_on is not null or (x.phase is not null and not (x.phase = any($2::text[])))))`;
+		const totals = (await ctx.db.one<Record<string, number>>(
+			`select count(*)::int as handed,
+				(count(*) filter (where x.raynet_id is null))::int as "waitingForSync",
+				(count(*) filter (where ${called}))::int as called,
+				(count(*) filter (where x.raynet_id is not null and not ${called}))::int as "notCalled",
+				(count(*) filter (where x.converted_on is not null))::int as converted,
+				(count(*) filter (where r.bc_open + r.bc_won + r.bc_lost > 0))::int as "withCase",
+				(count(*) filter (where r.bc_won > 0))::int as won
+			 from (${leads}) x left join raynet_ico r on r.ico = x.ico`,
+			[cohortId, untouched]
+		))!;
+		const phases = await ctx.db.query<{ phase: string; count: number; called: boolean }>(
+			`select coalesce(x.phase, '(bez fáze)') as phase, count(*)::int as count, bool_or(${called}) as called
+			 from (${leads}) x where x.raynet_id is not null group by 1 order by 2 desc, 1`,
+			[cohortId, untouched]
+		);
+		const synced = await ctx.db.one<{ at: string | null }>(`select max(synced_at)::text as at from raynet_ico`);
+		return { ...totals, phases, syncedAt: synced?.at ?? null };
 	}
 };

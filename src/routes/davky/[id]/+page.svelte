@@ -6,6 +6,7 @@
 	 * 3. protection: IČO taken from the protective user, final statuses, file of statuses;
 	 * 4. done.
 	 */
+	import RaynetCard from './RaynetCard.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -240,6 +241,9 @@
 		}
 	}
 
+	/** Bumped after the operator check: the Raynet card counts again. */
+	let raynetRefresh = $state(0);
+
 	async function runOperator() {
 		running = true;
 		let done = 0;
@@ -276,6 +280,7 @@
 		} finally {
 			running = false;
 			progress = null;
+			raynetRefresh++;
 			await reload();
 		}
 	}
@@ -691,6 +696,10 @@
 				{/if}
 				{#if progress}<p class="progress" aria-live="polite">{progress}</p>{/if}
 			</section>
+		{/if}
+
+		{#if phase === 'protection' || phase === 'done'}
+			<RaynetCard cohortId={id} refresh={raynetRefresh} />
 		{/if}
 
 		<!-- Results -->

@@ -30,6 +30,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'bulk.operator_checked': 'Hromadné ověření operátora (CheckMobi)',
 	'raynet.synced': 'Načtení z Raynetu',
 	'raynet.test_lead': 'Zkušební lead v Raynetu',
+	'raynet.leads_created': 'Založení leadů v Raynetu',
 	'export.companies': 'Export IČO do Excelu',
 	'export.returned_statuses': 'Soubor vrácení statusů',
 	'returns.confirmed': 'Soubor vrácení statusů odeslán',

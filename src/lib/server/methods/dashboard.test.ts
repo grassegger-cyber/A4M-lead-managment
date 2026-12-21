@@ -52,6 +52,7 @@ describe('dashboard.home', () => {
 		const h = (await methods['dashboard.home'](ctx, {})) as any;
 		expect(h.today).toBe('2026-12-21');
 		expect(h.db).toMatchObject({ total: 7, active: 6, withPhone: 5, held: 1, missingInSiebel: 1, ready: 2, readyFresh: 1 });
+		expect(h.leads).toEqual({ handed: 0, called: 0 });
 		expect(h.ares.due).toBe(1);
 		expect(h.operator.due).toBe(1);
 		expect(h.raynet).toMatchObject({ contacted: 2, excluded: 1, validDays: 180 });
