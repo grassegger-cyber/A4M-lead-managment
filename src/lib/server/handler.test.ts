@@ -104,6 +104,33 @@ describe('api gate', () => {
 	});
 });
 
+describe('scheduled job token', () => {
+	const job = (token: string, method: string, origin?: string) =>
+		handle(
+			new Request('https://api.test/', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json', 'x-job-token': token, ...(origin ? { origin } : {}) },
+				body: JSON.stringify({ method })
+			})
+		);
+	const token = 'a'.repeat(64);
+	const hash = async (text: string) =>
+		[...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+	it('refuses an unknown or expired token and any method outside the list', async () => {
+		expect((await job(token, 'raynet.syncNext')).status).toBe(401);
+		await db.run(`insert into job_tokens (token_hash, expires_at) values ($1, now() - interval '1 minute')`, [await hash(token)]);
+		expect((await job(token, 'raynet.syncNext')).status).toBe(401);
+		await db.run(`update job_tokens set expires_at = now() + interval '10 minutes'`);
+		expect((await job(token, 'companies.list')).status).toBe(404);
+		expect((await job(token, 'raynet.syncNext', ORIGIN)).status).toBe(401);
+		// The token passes; the method then stops on the missing Raynet secrets.
+		const through = await job(token, 'raynet.syncNext');
+		expect(through.status).toBe(503);
+		expect((await through.json()).code).toBe('raynet_not_configured');
+	});
+});
+
 describe('every table is closed to the browser', () => {
 	it('has row level security on and no policy', async () => {
 		const open = await db.query<{ tablename: string }>(`select tablename from pg_tables where schemaname = 'public' and not rowsecurity`);

@@ -28,6 +28,14 @@ export interface HandlerDeps {
 	services?: Services;
 }
 
+/** Methods a scheduled job (header x-job-token, see migration 0314) may run. Nothing else. */
+const JOB_METHODS = new Set(['raynet.syncNext']);
+
+async function sha256Hex(text: string): Promise<string> {
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+	return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 const ALLOWED_HEADERS = 'authorization, apikey, content-type, x-client-info, x-region';
 
 function corsHeaders(deps: HandlerDeps, request: Request): Record<string, string> {
@@ -97,6 +105,30 @@ export function createHandler(deps: HandlerDeps): (request: Request) => Promise<
 		let name = '';
 		let authorized = false;
 		try {
+			// A scheduled job: no person, a short-lived token whose hash the job wrote to the database.
+			const jobToken = request.headers.get('x-job-token');
+			if (jobToken !== null) {
+				// Never from a web page.
+				if (origin !== null || jobToken.length < 32) return fail('Nejste přihlášeni.', 'unauthenticated', 401);
+				const db = await deps.getDb();
+				const known = await db.one<{ ok: number }>('select 1 as ok from job_tokens where token_hash = $1 and expires_at > $2', [
+					await sha256Hex(jobToken),
+					now()
+				]);
+				if (!known) return fail('Nejste přihlášeni.', 'unauthenticated', 401);
+				let jobBody: { method?: unknown; args?: unknown };
+				try {
+					jobBody = await request.json();
+				} catch {
+					return fail('Požadavek není platný JSON.', 'bad_request', 400);
+				}
+				name = typeof jobBody?.method === 'string' ? jobBody.method : '';
+				const jobMethod = JOB_METHODS.has(name) ? getMethod(name) : undefined;
+				if (!jobMethod) return fail('Neznámá metoda.', 'unknown_method', 404);
+				const jobCtx: Ctx = { db, now, actor: { id: null, name: 'Plánovač' }, ip: null, userAgent: null, services: deps.services };
+				const jobResult = await jobMethod(jobCtx, jobBody.args ?? {});
+				return json({ ok: true, data: jobResult ?? null }, 200, cors);
+			}
 			const authorization = request.headers.get('authorization') ?? '';
 			const token = /^Bearer\s+(.+)$/i.exec(authorization)?.[1]?.trim() ?? '';
 			const verified = token ? await deps.verifyToken(token) : null;
