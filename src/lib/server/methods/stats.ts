@@ -77,8 +77,19 @@ export const methods: MethodMap = {
 			 from sel where district_code is not null group by district_code`,
 			where.params
 		);
+		// Raynet: how many of the IČO have a record there and with how many we have already dealt.
+		const raynet = (await ctx.db.one<{ inRaynet: number; contacted: number; withCase: number; won: number }>(
+			`${sel} select count(*)::int as "inRaynet",
+				(count(*) filter (where r.contacted))::int as contacted,
+				(count(*) filter (where r.bc_open + r.bc_won + r.bc_lost > 0))::int as "withCase",
+				(count(*) filter (where r.bc_won > 0))::int as won
+			 from sel join raynet_ico r on r.ico = sel.ico`,
+			where.params
+		))!;
+		const synced = await ctx.db.one<{ at: string | null }>(`select max(synced_at)::text as at from raynet_ico`);
 		return {
 			...base,
+			raynet: { ...raynet, syncedAt: synced?.at ?? null },
 			all: global.all,
 			aresDue: global.due,
 			aresMaxAgeDays: maxAgeDays,

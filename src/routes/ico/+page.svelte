@@ -684,6 +684,18 @@
 					bind:value={form.hasPhone}
 					onchange={() => apply()}
 				/>
+				<Select
+					label="Raynet"
+					placeholder="Vše"
+					options={[
+						{ value: 'not_contacted', label: 'Ještě jsme nejednali' },
+						{ value: 'contacted', label: 'Už jsme jednali' },
+						{ value: 'not_in', label: 'Není v Raynetu' },
+						{ value: 'in', label: 'Je v Raynetu' }
+					]}
+					bind:value={form.raynet}
+					onchange={() => apply()}
+				/>
 				<div class="range" role="group" aria-label="IČO ověřeno v ARES">
 					<span class="range-label">IČO ověřeno (ARES)</span>
 					<DateInput label="IČO ověřeno: od" hideLabel placeholder="od" bind:value={form.icoVerifiedFrom} onchange={() => apply()} />

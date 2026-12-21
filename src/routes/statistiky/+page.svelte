@@ -9,7 +9,7 @@
 	import Check from '@lucide/svelte/icons/check';
 	import List from '@lucide/svelte/icons/list';
 	import { call } from '$lib/api';
-	import { formatNumber, formatPercent } from '$lib/format';
+	import { formatDateTime, formatNumber, formatPercent } from '$lib/format';
 	import { REGIONS } from '$lib/regions';
 	import { CZ_MAP, CZ_MAP_VIEWBOX } from '$lib/cz-map';
 	import { CZ_DISTRICTS, CZ_DISTRICTS_VIEWBOX } from '$lib/cz-districts-map';
@@ -37,6 +37,7 @@
 		years: { year: number; count: number }[];
 		regions: { code: string; count: number }[];
 		districts: { code: string; name: string | null; regionCode: string | null; count: number }[];
+		raynet: { inRaynet: number; contacted: number; withCase: number; won: number; syncedAt: string | null };
 	}
 
 	let stats = $state<Stats | null>(null);
@@ -48,6 +49,7 @@
 		{ key: 'phone', label: 'Známe telefon', apply: (f: ListState) => (f.hasPhone = 'yes') },
 		{ key: 'active', label: 'Aktivní IČO', apply: (f: ListState) => (f.icoValid = 'yes') },
 		{ key: 'notVf', label: 'Operátor mimo Vodafone', apply: (f: ListState) => (f.operator = ['O2', 'TM', 'jiny']) },
+		{ key: 'fresh', label: 'Ještě jsme nejednali', apply: (f: ListState) => (f.raynet = 'not_contacted') },
 		{ key: 'po', label: 'Jen PO', apply: (f: ListState) => (f.subjectType = ['PO']) },
 		{ key: 'fo', label: 'Jen FO', apply: (f: ListState) => (f.subjectType = ['FO']) }
 	] as const;
@@ -124,7 +126,21 @@
 					{ label: 'T-Mobile', count: s.operators.TM, sub: true },
 					{ label: 'Jiný', count: s.operators.jiny, sub: true }
 				]
-			}
+			},
+			...(s.raynet.syncedAt
+				? [
+						{
+							title: 'Raynet',
+							items: [
+								{ label: 'Je v Raynetu', count: s.raynet.inRaynet },
+								{ label: 'Už jsme jednali', count: s.raynet.contacted },
+								{ label: 'Byl obchodní případ', count: s.raynet.withCase, sub: true },
+								{ label: 'Vyhraný obchodní případ', count: s.raynet.won, sub: true },
+								{ label: 'Ještě jsme nejednali', count: s.total - s.raynet.contacted }
+							]
+						}
+					]
+				: [])
 		];
 	});
 
@@ -221,6 +237,34 @@
 			toast.error(e instanceof Error ? e.message : 'Spojení s Raynetem se nepodařilo vyzkoušet.');
 		} finally {
 			probing = false;
+		}
+	}
+
+	// ---------- Raynet: reading where we have already dealt ----------
+	const STEP_NAMES: Record<string, string> = { company: 'firmy', lead: 'leady', businessCase: 'obchodní případy', activity: 'aktivity' };
+	type SyncStep = { runId: string; step: string; offset: number; total: number; done: boolean; summary?: { raynet: number; matched: number; contacted: number } };
+	let syncing = $state(false);
+	let syncText = $state('');
+	async function syncRaynet() {
+		syncing = true;
+		syncText = 'Načítám z Raynetu…';
+		try {
+			let state: SyncStep | null = null;
+			for (;;) {
+				const next: SyncStep = await call<SyncStep>('raynet.syncNext', state ? { runId: state.runId, step: state.step, offset: state.offset } : {});
+				state = next;
+				if (next.done) break;
+				syncText = `Načítám z Raynetu: ${STEP_NAMES[next.step] ?? next.step}${next.total ? ` ${formatNumber(next.offset)} z ${formatNumber(next.total)}` : ''}. Nechte stránku otevřenou.`;
+			}
+			const s = state.summary;
+			toast.success(s ? `Raynet: ${formatNumber(s.matched)} IČO z databáze je v Raynetu, u ${formatNumber(s.contacted)} jsme už jednali.` : 'Načteno z Raynetu.');
+			syncText = '';
+			await load();
+		} catch (e) {
+			syncText = '';
+			toast.error(e instanceof Error ? e.message : 'Načtení z Raynetu se nepovedlo.');
+		} finally {
+			syncing = false;
 		}
 	}
 
@@ -344,8 +388,15 @@
 					</div>
 				{/each}
 				<div class="later">
-					<p class="text-muted">Kolik IČO jsme už kontaktovali (historie z Raynetu) přibude po napojení Raynetu.</p>
-					<Button variant="secondary" onclick={probeRaynet} disabled={probing}>{probing ? 'Zkouším…' : 'Otestovat spojení s Raynetem'}</Button>
+					<p class="text-muted">
+						{#if syncText}{syncText}
+						{:else if stats.raynet.syncedAt}Z Raynetu načteno {formatDateTime(stats.raynet.syncedAt)}. „Už jsme jednali“ = dokončená aktivita nebo obchodní případ u firmy či leadu se stejným IČO.
+						{:else}Kde jsme už jednali, ukáže načtení z Raynetu (firmy, leady, obchodní případy a dokončené aktivity). Do Raynetu se nic nezapisuje.{/if}
+					</p>
+					<div class="raynet-actions">
+						<Button variant={stats.raynet.syncedAt ? 'secondary' : 'primary'} onclick={syncRaynet} disabled={syncing}>{syncing ? 'Načítám…' : 'Načíst z Raynetu'}</Button>
+						<Button variant="ghost" onclick={probeRaynet} disabled={probing || syncing}>{probing ? 'Zkouším…' : 'Otestovat spojení'}</Button>
+					</div>
 					{#if probe}
 						<ul class="probe">
 							{#each probe.lists as l (l.key)}
@@ -782,6 +833,12 @@
 	}
 	.regions tr.hover td {
 		background: var(--accent-50);
+	}
+	.raynet-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
 	}
 	.probe {
 		list-style: none;

@@ -63,6 +63,8 @@ export interface CompanyFilter {
 	icoValid: 'yes' | 'no' | 'unknown' | null;
 	/** 'yes' = has at least one phone number, 'no' = has none. */
 	hasPhone: 'yes' | 'no' | null;
+	/** By Raynet: 'contacted' (completed activity or business case), 'not_contacted', 'in' (any record), 'not_in'. */
+	raynet: 'contacted' | 'not_contacted' | 'in' | 'not_in' | null;
 	/** Answer of the robot within the batches chosen in cohortId (or any batch): outcome keys, NONE = no answer yet. */
 	robotOutcome: string[];
 	/** Information that was never verified: 'state', 'phone' (no number with a verified operator), 'ico'. */
@@ -152,6 +154,8 @@ export function parseFilter(args: any): CompanyFilter {
 		f.neverReturn === true || f.neverReturn === 'yes' ? true : f.neverReturn === false || f.neverReturn === 'no' ? false : null;
 	const hasPhone = f.hasPhone === 'yes' || f.hasPhone === 'no' ? f.hasPhone : null;
 	if (f.hasPhone !== undefined && f.hasPhone !== null && f.hasPhone !== '' && hasPhone === null) invalid('kontakt');
+	const raynet = ['contacted', 'not_contacted', 'in', 'not_in'].includes(f.raynet as string) ? (f.raynet as CompanyFilter['raynet']) : null;
+	if (f.raynet !== undefined && f.raynet !== null && f.raynet !== '' && raynet === null) invalid('Raynet');
 	const year = (value: unknown, what: string): number | null => {
 		if (value === null || value === undefined || value === '') return null;
 		const n = Number(value);
@@ -175,6 +179,7 @@ export function parseFilter(args: any): CompanyFilter {
 		lastBatchDays: lastBatch === 'older' ? (intOrNull(f.lastBatchDays, 'počet dní') ?? 90) : null,
 		nace,
 		hasPhone,
+		raynet,
 		robotOutcome: listOf(f.robotOutcome, ROBOT_OUTCOME_KEYS, 'výsledek robota', true),
 		unverified: listOf(f.unverified, FRESHNESS_KINDS, 'neověřené údaje'),
 		search,
@@ -289,6 +294,10 @@ export function buildWhere(filter: CompanyFilter): Where {
 	}
 	if (filter.hasPhone === 'yes') conditions.push('exists (select 1 from company_phones hp where hp.ico = c.ico)');
 	if (filter.hasPhone === 'no') conditions.push('not exists (select 1 from company_phones hp where hp.ico = c.ico)');
+	if (filter.raynet === 'contacted') conditions.push('exists (select 1 from raynet_ico ri where ri.ico = c.ico and ri.contacted)');
+	if (filter.raynet === 'not_contacted') conditions.push('not exists (select 1 from raynet_ico ri where ri.ico = c.ico and ri.contacted)');
+	if (filter.raynet === 'in') conditions.push('exists (select 1 from raynet_ico ri where ri.ico = c.ico)');
+	if (filter.raynet === 'not_in') conditions.push('not exists (select 1 from raynet_ico ri where ri.ico = c.ico)');
 	if (filter.unverified.includes('state')) conditions.push('c.state_verified_at is null');
 	if (filter.unverified.includes('ico')) conditions.push('c.ico_verified_at is null');
 	if (filter.unverified.includes('phone')) {

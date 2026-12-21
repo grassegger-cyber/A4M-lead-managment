@@ -36,6 +36,8 @@ export interface ListState {
 	stateVerifiedTo: string;
 	/** '' | 'yes' | 'no': has at least one phone number. */
 	hasPhone: string;
+	/** '' | 'contacted' | 'not_contacted' | 'in' | 'not_in': by the records of Raynet. */
+	raynet: string;
 	/** Never verified: 'state', 'phone', 'ico'. */
 	unverified: string[];
 	/** Answer of the robot in a batch: 'owned', 'other_owner', 'missing_in_siebel', NONE = no answer. */
@@ -93,6 +95,7 @@ const TEXT_PARAMS: [ListKey, string][] = [
 	['stateVerifiedFrom', 'stVerFrom'],
 	['stateVerifiedTo', 'stVerTo'],
 	['hasPhone', 'phone'],
+	['raynet', 'raynet'],
 	['roundsMin', 'roundsMin'],
 	['roundsMax', 'roundsMax'],
 	['icoValid', 'valid'],
@@ -127,6 +130,7 @@ export const MORE_FILTER_KEYS: ListKey[] = [
 	'stateVerifiedFrom',
 	'stateVerifiedTo',
 	'hasPhone',
+	'raynet',
 	'unverified',
 	'robotOutcome',
 	'roundsMin',
@@ -167,6 +171,7 @@ export function emptyState(): ListState {
 		stateVerifiedFrom: '',
 		stateVerifiedTo: '',
 		hasPhone: '',
+		raynet: '',
 		unverified: [],
 		robotOutcome: [],
 		roundsMin: '',
@@ -257,6 +262,7 @@ export function toApiArgs(s: ListState) {
 			stateVerifiedFrom: s.stateVerifiedFrom,
 			stateVerifiedTo: s.stateVerifiedTo,
 			hasPhone: s.hasPhone,
+			raynet: s.raynet,
 			unverified: s.unverified,
 			robotOutcome: s.robotOutcome,
 			roundsMin: s.roundsMin,
