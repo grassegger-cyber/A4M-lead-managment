@@ -1100,7 +1100,7 @@
 		font-size: var(--text-small);
 	}
 	.tile strong {
-		font-size: 1.4rem;
+		font-size: var(--text-figure);
 	}
 	/* Members. */
 	.members {

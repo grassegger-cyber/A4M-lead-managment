@@ -463,14 +463,6 @@
 		min-height: var(--control-h);
 		cursor: pointer;
 	}
-	.check input,
-	.filter-check input {
-		width: 18px;
-		height: 18px;
-		margin: 0;
-		accent-color: var(--ink);
-		cursor: pointer;
-	}
 	.note {
 		display: flex;
 		flex-wrap: wrap;

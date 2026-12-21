@@ -279,20 +279,13 @@
 		gap: 10px;
 		min-height: var(--control-h);
 		padding: 0 12px;
-		border-radius: 12px;
+		border-radius: var(--radius);
 		cursor: pointer;
 		white-space: nowrap;
 		transition: background-color var(--dur-fast) var(--ease-out);
 	}
 	label:hover {
 		background: var(--row-hover);
-	}
-	input[type='checkbox'] {
-		flex: none;
-		width: 18px;
-		height: 18px;
-		margin: 0;
-		accent-color: var(--ink);
 	}
 	.none {
 		padding: 12px;

@@ -8,6 +8,10 @@ colors:
   accent-50: "#fdf1c8"
   accent-100: "#fcecb5"
   white: "#ffffff"
+  ink-hover: "#233a63"
+  ink-soft: "#596d92"
+  wash: "rgb(11 27 51 / 0.04)"
+  wash-hover: "rgb(11 27 51 / 0.08)"
   ground: "#f2f3f5"
   text-2: "#3d4a63"
   text-2-plate: "#4a5670"
@@ -44,6 +48,11 @@ typography:
     fontWeight: 700
     lineHeight: 1.15
     letterSpacing: "-0.01em"
+  figure:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+    fontSize: "22px"
+    fontWeight: 700
+    lineHeight: 1.2
   title:
     fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
     fontSize: "18px"
@@ -74,6 +83,9 @@ typography:
     fontFamily: "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace"
     fontSize: "13px"
 rounded:
+  bar: "4px"
+  small: "8px"
+  box: "12px"
   tag: "11px"
   sheet: "16px"
   control: "22px"
@@ -202,6 +214,8 @@ A cool, nearly monochrome ink-on-white palette lit by a single warm yellow.
 - **Quiet Slate** (`text-3`): the empty-value dash and other tertiary text. `text-placeholder` and `text-disabled` are its siblings for inputs and disabled controls.
 - **Ink Hairlines** (`line` 8 %, `line-2` 10 %, `line-strong` 14 %, `line-field` 20 %): row separators, control borders on glass and the pinned-column edge, the table header rule, field borders on plates. Always ink at low opacity, so one line works on every surface.
 - **Glass Whites** (`glass-fill` 45 %, `glass-fill-strong` 72 %, `glass-rim` 62 %) and **Plate Whites** (`plate-fill` 90 %, table plate 92 %, `sheet-fill` 94 %): the two materials. Glass is thin and blurred; plates are near-solid and never blurred.
+- **Lifted Ink** (`ink-hover`, `ink-soft`): hover of a filled ink control, and the secondary bar of a chart.
+- **Ink Wash** (`wash` 4 %, `wash-hover` 8 %): a quiet tinted row or box inside a plate, and its hover.
 - **Row Hover Grey** (`row-hover`): table row hover.
 - **Ink Scrim** (`scrim`): behind open dialogs.
 
@@ -211,7 +225,7 @@ Twelve IČO states, one colour each, keyed exactly as the state values (`state-v
 ### Named Rules
 **The Scarce Yellow Rule.** Yellow fills exactly one primary capsule per screen plus the selected table row (as cream). It never colours a heading, a chart band other than the superuser state, or a decorative element.
 
-**The No-Red Rule.** The palette has no red. Errors are ink: bold ink text under the field and a doubled ink border, an ink ring dot on an error toast.
+**The No-Red Rule.** The palette has no red. Errors are ink: bold ink text under the field and a doubled ink border, an ink ring dot on an error toast. An IČO excluded by Raynet carries the strong ink tag „Vyřazeno“ before its status.
 
 **The Dot-and-Name Rule.** A state is shown as a 10 px filled dot followed by the state name. Colour alone never carries meaning.
 
@@ -225,6 +239,7 @@ Twelve IČO states, one colour each, keyed exactly as the state values (`state-v
 
 ### Hierarchy
 - **Headline** (700, 30 px, 1.15, -0.01em): the page title on the backdrop (`h1`), and the single big figure on Přehled (30 px/700, line-height 1.1). A `<strong>` inside a heading inherits its weight.
+- **Figure** (700, 22 px, 1.2): the number in a small tile inside a plate.
 - **Title** (700, 18 px, 1.2): section headings inside plates and the inspector or dialog title (`h2`).
 - **Lead** (700, 17 px, 1.3): the empty-state title; key totals beside the Přehled title use 17 px at 600.
 - **Body** (400, 15 px, 1.35; paragraphs 1.45): all running text, table cells, control labels. `h3` is body size at 700; `strong` is 600.
@@ -267,7 +282,7 @@ Depth is a hybrid of translucency and soft ink shadow. The backdrop is a fixed l
 
 ## Shapes
 
-Concentric, soft corners: glass panels 24 px, plates 22 px, sheets inside a glass frame 16 px, so an inner shape always follows the curve of its container. Every interactive control is a full capsule (22 px radius on a 44 px height); round icon buttons (close, paging arrows) are 44 px circles. The toolbar capsule is 30 px, floating capsules (tabs, paging, toasts) 28 px, tags 11 px on a 22 px height, multi-line text areas 16 px. Borders are 1 px hairlines; plates have none and rely on their shadow. The A4M logo, yellow line art drawn for dark grounds, sits unchanged on a small ink tile (12 px radius) in the sidebar.
+Concentric, soft corners: glass panels 24 px, plates 22 px, sheets inside a glass frame 16 px, so an inner shape always follows the curve of its container. Every interactive control is a full capsule (22 px radius on a 44 px height); round icon buttons (close, paging arrows) are 44 px circles. The toolbar capsule is 30 px, floating capsules (tabs, paging, toasts) 28 px, tags 11 px on a 22 px height, multi-line text areas 16 px. Boxes inside a plate are 12 px, small inline boxes 8 px, chart bars and swatches 4 px, meters full pills. Borders are 1 px hairlines; plates have none and rely on their shadow. The A4M logo, yellow line art drawn for dark grounds, sits unchanged on a small ink tile (12 px radius) in the sidebar.
 
 ## Components
 
@@ -295,6 +310,7 @@ Small outlined labels, 22 px high, 13 px/600, ink hairline at 30 %. The strong v
 
 ### Inputs / Fields
 - **Style:** 44 px capsule, 16 px sides, white on plates (hairline at 20 %) and 60 % white inside glass (hairline at 10 %); label 14 px/600 above, hint 14 px below.
+- **Checkbox and radio:** 24 px, ink accent, inside a 44 px label or cell.
 - **Focus:** the global ring: 2 px ink outline offset 2 px with a 2 px yellow ring inside. Inside a scrolling edge the ring is drawn inset.
 - **Error / Disabled:** error is an ink border doubled to 2 px with bold ink text below; disabled is a 4 % ink wash with muted text.
 

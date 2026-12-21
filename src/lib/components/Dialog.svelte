@@ -147,4 +147,9 @@
 		justify-content: flex-end;
 		gap: var(--space-2);
 	}
+	@media (prefers-reduced-motion: reduce) {
+		dialog[open] {
+			animation-name: scrim-in;
+		}
+	}
 </style>

@@ -14,6 +14,12 @@
 	--accent-50: #fdf1c8;
 	--accent-100: #fcecb5;
 	--white: #ffffff;
+	/* Ink lifted: hover of a filled ink control, and the quieter bar of a chart */
+	--ink-hover: #233a63;
+	--ink-soft: #596d92;
+	/* Quiet tinted row or box inside a plate */
+	--wash: rgb(11 27 51 / 0.04);
+	--wash-hover: rgb(11 27 51 / 0.08);
 
 	/* Text. --text-2 is secondary text; glass and the backdrop use the darker value, plates the
 	   lighter one (set by the surface classes below). Every value is at least 4.5:1 on its surface. */
@@ -128,9 +134,11 @@
 	--radius-float: 28px;
 	--radius-tag: 11px;
 	--radius-pill: 999px;
-	/* Old names, kept for screens not yet restyled */
-	--radius-sm: 8px;
+	/* Boxes inside a plate, small inline boxes, bars of charts */
 	--radius: 12px;
+	--radius-sm: 8px;
+	--radius-bar: 4px;
+	/* Old name, kept for screens not yet restyled */
 	--radius-lg: 22px;
 
 	/* ---------- Shell geometry ---------- */
@@ -153,6 +161,7 @@
 	--text-body: 15px;
 	--text-lead: 17px;
 	--text-title: 18px;
+	--text-figure: 22px;
 	--text-heading: 30px;
 
 	/* ---------- Space ---------- */
@@ -167,7 +176,6 @@
 	/* ---------- Old palette names, kept for screens not yet restyled ---------- */
 	--grey: #4a5670;
 	--fan: #b8bec7;
-	--muted: #7c879b;
 	--rule: rgb(11 27 51 / 0.09);
 	--tint: #f5f6f7;
 	--shadow-sm: var(--plate-shadow);
@@ -211,7 +219,7 @@
 }
 ::-webkit-scrollbar-thumb {
 	border: 3px solid transparent;
-	border-radius: 5px;
+	border-radius: var(--radius-pill);
 	background: rgb(11 27 51 / 0.3);
 	background-clip: padding-box;
 }
@@ -600,6 +608,21 @@ pre {
 	box-shadow: var(--glass-light), var(--glass-shadow-sm);
 }
 
+/* ---------- Checkbox and radio: one comfortable size everywhere ---------- */
+input[type='checkbox'],
+input[type='radio'] {
+	flex: none;
+	width: 24px;
+	height: 24px;
+	margin: 0;
+	accent-color: var(--ink);
+	cursor: pointer;
+}
+input[type='checkbox']:disabled,
+input[type='radio']:disabled {
+	cursor: default;
+}
+
 /* ---------- Segmented control: a choice inside a plate (role="tablist"/"radiogroup" or
    aria-pressed buttons) ---------- */
 .segmented {
@@ -608,7 +631,7 @@ pre {
 	gap: var(--space-1);
 	max-width: 100%;
 	padding: 4px;
-	border-radius: 26px;
+	border-radius: calc(var(--radius-control) + 4px);
 	background: rgb(11 27 51 / 0.06);
 	box-shadow: inset 0 0 0 1px rgb(11 27 51 / 0.05);
 }
@@ -692,11 +715,10 @@ pre {
 	}
 }
 
+/* Reduced motion: colour changes and short fades stay (they show what happened); movement goes.
+   Dialog, Toast, Button and Progress drop their own movement in their styles. */
 @media (prefers-reduced-motion: reduce) {
-	*,
-	*::before,
-	*::after {
-		animation-duration: 1ms !important;
-		transition-duration: 1ms !important;
+	html {
+		scroll-behavior: auto;
 	}
 }

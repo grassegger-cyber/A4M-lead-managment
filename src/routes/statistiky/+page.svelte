@@ -163,7 +163,7 @@
 			else bins.set(Math.floor(y.year / 5) * 5, (bins.get(Math.floor(y.year / 5) * 5) ?? 0) + y.count);
 		}
 		const out: { from: number; to: number; count: number; label: string; title: string }[] = [];
-		if (before) out.push({ from: 0, to: FIRST_YEAR - 1, count: before, label: `před ${FIRST_YEAR}`, title: `Před rokem ${FIRST_YEAR}` });
+		if (before) out.push({ from: 0, to: FIRST_YEAR - 1, count: before, label: `do ${FIRST_YEAR - 1}`, title: `Před rokem ${FIRST_YEAR}` });
 		if (bins.size) {
 			const first = Math.min(...bins.keys());
 			const last = Math.max(...bins.keys());
@@ -184,7 +184,7 @@
 
 	// ---------- regions ----------
 	/** Sequential scale, one hue light to dark (ink). */
-	const SCALE = ['#e4e9f1', '#bcc7d8', '#8c9cb8', '#596d92', '#233a63'];
+	const SCALE = ['#e4e9f1', '#bcc7d8', '#8c9cb8', 'var(--ink-soft)', 'var(--ink-hover)'];
 	const regionRows = $derived.by(() => {
 		const counts = new Map((stats?.regions ?? []).map((r) => [r.code, r.count]));
 		const known = stats?.regionKnown ?? 0;
@@ -431,7 +431,7 @@
 						{#each age.bins as b (b.from)}
 							<li title="{b.title}: {formatNumber(b.count)} IČO">
 								<span class="col-value num">{b.count ? formatNumber(b.count) : ''}</span>
-								<span class="col" style:height="{age.max ? Math.max(b.count ? 2 : 0, (b.count / age.max) * 100) : 0}%"></span>
+								<span class="col" style:--share={age.max ? Math.max(b.count ? 0.02 : 0, b.count / age.max) : 0}></span>
 								<span class="col-label num">{b.label}</span>
 							</li>
 						{/each}
@@ -599,6 +599,10 @@
 		gap: var(--space-4);
 		min-width: 0;
 	}
+	/* Cells may shrink below their content, so the age chart scrolls inside its own panel */
+	.side > section {
+		min-width: 0;
+	}
 	@media (max-width: 1100px) {
 		.grid {
 			grid-template-columns: minmax(0, 1fr);
@@ -650,18 +654,18 @@
 		grid-area: track;
 		height: 6px;
 		margin-top: 5px;
-		border-radius: 4px;
+		border-radius: var(--radius-bar);
 		background: var(--line);
 		overflow: hidden;
 	}
 	.fill {
 		display: block;
 		height: 100%;
-		border-radius: 4px;
+		border-radius: var(--radius-bar);
 		background: var(--ink);
 	}
 	.sub .fill {
-		background: #596d92;
+		background: var(--ink-soft);
 	}
 	.later {
 		margin-top: var(--space-4);
@@ -672,9 +676,12 @@
 		padding: 0;
 		height: 220px;
 		display: grid;
-		grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+		grid-template-columns: repeat(var(--n), minmax(52px, 1fr));
 		gap: 4px;
 		align-items: end;
+		/* On a phone the columns keep readable labels and the chart scrolls sideways */
+		overflow-x: auto;
+		overflow-y: hidden;
 	}
 	.columns li {
 		height: 100%;
@@ -684,17 +691,20 @@
 		align-items: stretch;
 		min-width: 0;
 	}
+	/* 48 px = the number above and the year below; the rest is the scale, so columns stay in proportion */
 	.col {
+		flex: none;
 		display: block;
+		height: calc((100% - 48px) * var(--share));
 		background: var(--ink);
-		border-radius: 4px 4px 0 0;
+		border-radius: var(--radius-bar) var(--radius-bar) 0 0;
 	}
 	.columns li:hover .col {
-		background: #596d92;
+		background: var(--ink-soft);
 	}
 	.col-value,
 	.col-label {
-		font-size: 0.75rem;
+		font-size: var(--text-caps);
 		text-align: center;
 		color: var(--text-2);
 		white-space: nowrap;
@@ -758,7 +768,7 @@
 		display: inline-block;
 		width: 16px;
 		height: 12px;
-		border-radius: 3px;
+		border-radius: var(--radius-bar);
 		vertical-align: middle;
 	}
 	.regions td .swatch {
@@ -786,7 +796,7 @@
 		color: var(--white);
 	}
 	.rule.on:hover:not(:disabled) {
-		background: #233a63;
+		background: var(--ink-hover);
 	}
 	.map-head {
 		display: flex;
@@ -827,7 +837,7 @@
 		white-space: nowrap;
 	}
 	.districts-scroll tr.hover td {
-		background: rgba(35, 58, 99, 0.08);
+		background: var(--wash-hover);
 	}
 	.regions th {
 		text-align: left;
@@ -860,7 +870,7 @@
 	}
 	.probe-fields {
 		grid-column: 1 / -1;
-		color: var(--muted);
+		color: var(--text-2);
 		overflow-wrap: anywhere;
 	}
 </style>

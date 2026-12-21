@@ -244,7 +244,7 @@
 		font-size: var(--text-small);
 	}
 	.tile strong {
-		font-size: 1.4rem;
+		font-size: var(--text-figure);
 	}
 	.tile small {
 		font-size: var(--text-small);
@@ -282,7 +282,7 @@
 		display: block;
 		height: 10px;
 		min-width: 2px;
-		border-radius: 5px;
+		border-radius: var(--radius-pill);
 		background: var(--accent);
 	}
 	.bar span.quiet {

@@ -193,8 +193,7 @@
 			{ label: 'Vyřazeno podle Raynetu', value: home.raynet.excluded, href: icoHref((f) => (f.raynet = 'excluded')) },
 			...(home.leads.handed > 0
 				? [
-						{ label: 'Leadů založeno v Raynetu', value: home.leads.handed, href: '/davky', note: 'z várek, podrobně u každé várky' },
-						{ label: 'Z nich voláno', value: home.leads.called, href: '/davky' }
+						{ label: 'Leadů založeno v Raynetu', value: home.leads.handed, href: '/davky', note: `z nich voláno ${formatNumber(home.leads.called)}` }
 					]
 				: [])
 		];
@@ -348,7 +347,7 @@
 	}
 	.today {
 		margin-left: var(--space-3);
-		font-size: var(--text-body, 16px);
+		font-size: var(--text-body);
 		font-weight: 400;
 		color: var(--text-2);
 	}
@@ -368,7 +367,7 @@
 	}
 	h2 .text-muted {
 		font-weight: 400;
-		font-size: var(--text-body, 16px);
+		font-size: var(--text-body);
 	}
 	.rows {
 		list-style: none;
@@ -384,7 +383,7 @@
 		align-items: baseline;
 		padding: 10px 14px;
 		border-radius: var(--radius);
-		background: var(--surface-2, rgba(11, 27, 51, 0.03));
+		background: var(--wash);
 	}
 	.rows.coming li {
 		grid-template-columns: 124px minmax(110px, 0.7fr) minmax(0, 2fr);
@@ -427,10 +426,10 @@
 		text-decoration: none;
 	}
 	.numbers a:hover {
-		background: var(--surface-2, rgba(11, 27, 51, 0.04));
+		background: var(--wash);
 	}
 	.value {
-		font-size: 28px;
+		font-size: var(--text-heading);
 		font-weight: 700;
 		line-height: 1.15;
 	}

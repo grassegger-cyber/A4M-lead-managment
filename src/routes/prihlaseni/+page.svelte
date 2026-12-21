@@ -204,7 +204,7 @@
 	}
 	.qr {
 		justify-self: center;
-		border-radius: 12px;
+		border-radius: var(--radius);
 		background: #fff;
 		padding: 8px;
 	}
@@ -218,7 +218,8 @@
 		color: var(--text-2);
 	}
 	.failed {
-		color: var(--danger, #b3261e);
+		color: var(--ink);
+		font-weight: 600;
 	}
 	.link {
 		justify-self: center;

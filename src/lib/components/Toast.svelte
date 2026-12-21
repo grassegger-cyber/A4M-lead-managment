@@ -41,6 +41,11 @@
 		font-size: var(--text-body);
 		animation: toast-in 200ms var(--ease-out);
 	}
+	@keyframes toast-fade {
+		from {
+			opacity: 0;
+		}
+	}
 	@keyframes toast-in {
 		from {
 			opacity: 0;
@@ -88,5 +93,10 @@
 	}
 	button:hover {
 		background: rgb(255 255 255 / 0.8);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.toast {
+			animation-name: toast-fade;
+		}
 	}
 </style>

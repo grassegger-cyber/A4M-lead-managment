@@ -807,7 +807,7 @@
 						: 'Nahrajte kmenový Excel na stránce Import.'}
 				>
 					{#snippet head()}
-						<input type="checkbox" class="tick" aria-label="Vybrat celou stránku" checked={allOnPage} onchange={togglePage} disabled={bulkRunning} />
+						<input type="checkbox" aria-label="Vybrat celou stránku" checked={allOnPage} onchange={togglePage} disabled={bulkRunning} />
 					{/snippet}
 					{#snippet cell({ row, column, value })}
 						{@const current = row.ico === detailIco}
@@ -816,7 +816,6 @@
 							<span class="tick-cell" onclick={(e) => e.stopPropagation()}>
 								<input
 									type="checkbox"
-									class="tick"
 									aria-label="Vybrat IČO {row.ico}"
 									checked={allMatching || ticked.includes(row.ico)}
 									onchange={() => toggleRow(row.ico)}
@@ -863,7 +862,7 @@
 							<span class="num" class:none={text === '—'}>{text}</span>
 						{:else if column.key === 'raynet_status'}
 							{#if row.raynet_status}
-								<span class:raynet-out={row.raynet_excluded} title={row.raynet_excluded ? 'Vyřazeno podle Raynetu' : undefined}>{row.raynet_status}</span>{#if row.raynet_status_on}<span class="none">&nbsp;· {formatDate(row.raynet_status_on)}</span>{/if}
+								{#if row.raynet_excluded}<span class="tag accent" title="Vyřazeno podle Raynetu">Vyřazeno</span>&nbsp;{/if}<span>{row.raynet_status}</span>{#if row.raynet_status_on}<span class="none">&nbsp;· {formatDate(row.raynet_status_on)}</span>{/if}
 							{:else}<span class="none">—</span>{/if}
 						{:else if column.key === 'operators'}
 							{@const text = operatorsText(row)}
@@ -988,13 +987,6 @@
 	.bulk-gap {
 		flex: 1;
 	}
-	.tick {
-		width: 20px;
-		height: 20px;
-		margin: 0;
-		accent-color: var(--ink);
-		cursor: pointer;
-	}
 	.tick-cell {
 		display: flex;
 		align-items: center;
@@ -1009,17 +1001,12 @@
 		min-height: var(--control-h);
 		cursor: pointer;
 	}
-	.choice input {
-		width: 20px;
-		height: 20px;
-		accent-color: var(--ink);
-	}
 	.batch-form {
 		display: grid;
 		gap: var(--space-3);
 	}
 	.batch-form .error {
-		color: var(--danger, #b42318);
+		font-weight: 600;
 	}
 	/* The page fills the window: head and toolbar stay, the rows scroll inside the table plate and
 	   the detail inside its sheet. */
@@ -1234,10 +1221,6 @@
 	}
 	.none {
 		color: var(--text-3);
-	}
-	.raynet-out {
-		color: var(--danger, #b42318);
-		font-weight: 600;
 	}
 
 	@media (max-width: 1366px) {

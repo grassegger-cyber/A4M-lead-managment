@@ -132,4 +132,9 @@
 	.loading {
 		cursor: progress;
 	}
+	@media (prefers-reduced-motion: reduce) {
+		.btn:active:not(:disabled) {
+			transform: none;
+		}
+	}
 </style>

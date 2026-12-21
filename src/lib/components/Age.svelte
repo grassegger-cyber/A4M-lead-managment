@@ -71,7 +71,7 @@
 		z-index: 1000;
 		transform: translate(-50%, calc(-100% - 6px));
 		padding: 8px 12px;
-		border-radius: 10px;
+		border-radius: var(--radius-tag);
 		background: var(--ink, #0b1b33);
 		color: #fff;
 		font-size: var(--text-small, 14px);

@@ -474,7 +474,7 @@
 		<p class="text-muted">V Raynetu není firma ani lead s tímto IČO.</p>
 	{:else}
 		{#if r.excluded}
-			<p class="raynet-excluded">Vyřazeno podle Raynetu: {r.excluded_reason}{#if r.excluded_on}&nbsp;({formatDate(r.excluded_on)}){/if}</p>
+			<p class="raynet-excluded"><span class="tag accent">Vyřazeno</span> {r.excluded_reason}{#if r.excluded_on}&nbsp;({formatDate(r.excluded_on)}){/if}</p>
 		{/if}
 		<p>
 			{[r.as_company ? 'firma' : '', r.as_lead ? 'lead' : ''].filter(Boolean).join(' a ')}
@@ -487,8 +487,8 @@
 			<ul class="items batches">
 				{#each r.marks as m (m.id)}
 					<li>
-						<p><strong class:raynet-out={m.excluding}>{m.value}</strong><span class="text-muted">&nbsp;· {MARK_KIND[m.kind] ?? m.kind}</span></p>
-						<p class="text-muted">{m.marked_on ? `označeno ${formatDate(m.marked_on)}` : 'bez data'}{#if m.owner_name}&nbsp;· {m.owner_name}{/if}{#if m.excluding}&nbsp;· vyřazuje{/if}</p>
+						<p><strong>{m.value}</strong><span class="text-muted">&nbsp;· {MARK_KIND[m.kind] ?? m.kind}</span></p>
+						<p class="text-muted">{m.marked_on ? `označeno ${formatDate(m.marked_on)}` : 'bez data'}{#if m.owner_name}&nbsp;· {m.owner_name}{/if}{#if m.excluding}&nbsp;<span class="tag">Vyřazuje</span>{/if}</p>
 					</li>
 				{/each}
 			</ul>
@@ -1134,7 +1134,7 @@
 	.note {
 		margin-top: 4px;
 		padding: 6px 10px;
-		border-radius: 10px;
+		border-radius: var(--radius);
 		background: rgb(11 27 51 / 0.05);
 		font-size: var(--text-small);
 		white-space: pre-wrap;
@@ -1142,7 +1142,7 @@
 	}
 	.note-inline {
 		padding: 1px 6px;
-		border-radius: 6px;
+		border-radius: var(--radius-sm);
 		background: rgb(11 27 51 / 0.05);
 	}
 
@@ -1263,7 +1263,7 @@
 		align-items: center;
 		gap: var(--space-2);
 		padding: var(--space-3) var(--space-4);
-		border-radius: 14px;
+		border-radius: var(--radius);
 		background: rgb(11 27 51 / 0.05);
 		font-weight: 600;
 	}
@@ -1278,18 +1278,11 @@
 		font-weight: 600;
 		cursor: pointer;
 	}
-	.check input {
-		flex: none;
-		width: 18px;
-		height: 18px;
-		margin: 0;
-		accent-color: var(--ink);
-	}
 	/* Error: bold ink text on a quiet ink-tinted box (no red in the palette) */
 	.error {
 		font-weight: 600;
 		padding: 10px 14px;
-		border-radius: 14px;
+		border-radius: var(--radius);
 		background: rgb(11 27 51 / 0.06);
 		box-shadow: inset 0 0 0 1px rgb(11 27 51 / 0.16);
 	}
@@ -1359,10 +1352,6 @@
 		margin: 0;
 	}
 	.raynet-excluded {
-		color: var(--danger, #b42318);
 		font-weight: 600;
-	}
-	.raynet-out {
-		color: var(--danger, #b42318);
 	}
 </style>

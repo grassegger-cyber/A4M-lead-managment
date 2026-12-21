@@ -163,7 +163,7 @@
 		align-items: flex-start;
 		gap: 6px;
 		padding: 8px 14px 10px;
-		border-radius: 18px;
+		border-radius: var(--radius-sheet);
 		color: var(--ink);
 		text-decoration: none;
 		transition: background-color var(--dur-fast) var(--ease-out);

@@ -503,6 +503,8 @@
 			accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 			class="visually-hidden"
 			id="import-file"
+			aria-label="Soubor Excel k importu"
+			tabindex="-1"
 			multiple
 			onchange={(e) => void chooseFiles(e.currentTarget.files)}
 		/>
@@ -792,7 +794,7 @@
 		position: absolute;
 		inset: var(--space-2);
 		border: 1.5px dashed var(--line-tag);
-		border-radius: 14px;
+		border-radius: calc(var(--radius-plate) - var(--space-2));
 		pointer-events: none;
 		transition: border-color var(--dur-fast) var(--ease-out);
 	}
@@ -998,7 +1000,7 @@
 		gap: 12px;
 		align-items: flex-start;
 		padding: 16px 18px;
-		border-radius: 16px;
+		border-radius: var(--radius-sheet);
 		border: 1px solid var(--line, rgba(11, 27, 51, 0.12));
 		cursor: pointer;
 	}
@@ -1007,11 +1009,7 @@
 		box-shadow: inset 0 0 0 1px var(--ink);
 	}
 	.option input {
-		width: 20px;
-		height: 20px;
-		margin-top: 2px;
-		accent-color: var(--ink);
-		flex: none;
+		margin-top: -1px;
 	}
 	.option span span {
 		display: block;

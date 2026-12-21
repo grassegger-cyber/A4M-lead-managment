@@ -161,8 +161,7 @@
 		align-items: baseline;
 		padding: 10px 14px;
 		border-radius: var(--radius);
-		background: rgb(11 27 51 / 0.04);
-		background: var(--surface-2, rgba(11, 27, 51, 0.03));
+		background: var(--wash);
 	}
 	.alerts li.urgent {
 		background: var(--accent-50);

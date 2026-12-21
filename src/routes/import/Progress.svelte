@@ -41,7 +41,7 @@
 	/* Same meter as the superuser occupancy on Přehled: a rounded ink bar on a faint ink track. */
 	.track {
 		height: 12px;
-		border-radius: 6px;
+		border-radius: var(--radius-pill);
 		background: rgb(11 27 51 / 0.09);
 		overflow: hidden;
 	}
@@ -49,8 +49,13 @@
 	.fill {
 		display: block;
 		height: 100%;
-		border-radius: 6px;
+		border-radius: var(--radius-pill);
 		background: var(--ink);
 		transition: clip-path var(--dur-fast) var(--ease-out);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.fill {
+			transition: none;
+		}
 	}
 </style>
