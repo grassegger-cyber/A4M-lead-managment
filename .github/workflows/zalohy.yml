@@ -49,6 +49,8 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: latest
+          # Signed in, the lookup of the latest version does not hit the limit for anonymous requests.
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Šifrovací nástroj
         run: sudo apt-get install -y -qq age > /dev/null
 
