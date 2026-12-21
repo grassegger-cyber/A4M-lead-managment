@@ -74,3 +74,66 @@ export function relativeDays(days: number): string {
 export function cohortStatusLabel(c: Pick<CohortRow, 'phase'>): string {
 	return PHASE_LABELS[c.phase] ?? '';
 }
+
+export interface CohortAlert {
+	id: number;
+	name: string;
+	text: string;
+	when: string;
+	urgent: boolean;
+	order: number;
+}
+
+/**
+ * What needs attention in the batches, nearest first: the file of statuses due within 7 days,
+ * the robot late with its answer, batches not sent yet. Numbers and dates come already formatted
+ * by the caller's functions.
+ */
+export function cohortAlerts(
+	rows: CohortRow[],
+	reserveDays: number,
+	today: string,
+	fmt: { date: (d: string) => string; number: (n: number) => string }
+): CohortAlert[] {
+	const out: CohortAlert[] = [];
+	for (const r of rows) {
+		const by = sendBy(r, reserveDays);
+		if (r.phase === 'protection' && by) {
+			const days = daysBetween(today, by);
+			if (days <= 7) {
+				out.push({
+					id: r.id,
+					name: r.name,
+					text: `Odeslat soubor statusů (${fmt.number(r.held)} IČO na ochraně)`,
+					when: days < 0 ? `po termínu ${fmt.date(by)}` : `do ${fmt.date(by)}, ${relativeDays(days)}`,
+					urgent: days <= 2,
+					order: days
+				});
+			}
+		}
+		if (r.phase === 'waiting' && r.sent_on) {
+			const waited = daysBetween(r.sent_on, today);
+			if (waited > ROBOT_ANSWER_DAYS) {
+				out.push({
+					id: r.id,
+					name: r.name,
+					text: 'Robot zatím neodpověděl, zkontrolujte výsledek',
+					when: `odesláno ${fmt.date(r.sent_on)}, ${relativeDays(-waited)}`,
+					urgent: false,
+					order: 100 - waited
+				});
+			}
+		}
+		if (r.phase === 'draft') {
+			out.push({
+				id: r.id,
+				name: r.name,
+				text: `Rozpracovaná várka (${fmt.number(r.sent)} IČO), ještě neodeslaná robotovi`,
+				when: `založena ${fmt.date(r.created_at)}`,
+				urgent: false,
+				order: 1000
+			});
+		}
+	}
+	return out.sort((a, b) => a.order - b.order);
+}

@@ -1,6 +1,20 @@
 // dashboard.* methods: numbers for the overview page.
 import type { Ctx, MethodMap } from '../context.ts';
-import { getSettings } from '../settings-core.ts';
+import { getSetting, getSettings } from '../settings-core.ts';
+import { phonesToCheckSql } from '../verify.ts';
+import { buildWhere, parseFilter } from './companies.ts';
+import { czechToday } from './imports.ts';
+
+/** How far ahead the home screen looks ("what is coming"). A display window, not a business rule. */
+const HORIZON_DAYS = 30;
+
+/** IČO ready to be approached: the same filter the list of IČO opens from the home screen. */
+const READY_FILTER = { hasPhone: 'yes', icoValid: 'yes', operator: ['O2', 'TM', 'jiny'], raynet: 'not_excluded' };
+
+async function countWhere(ctx: Ctx, filter: Record<string, unknown>): Promise<number> {
+	const where = buildWhere(parseFilter({ filter }));
+	return (await ctx.db.one<{ n: number }>(`select count(*)::int as n from companies c ${where.sql}`, where.params))!.n;
+}
 
 interface CountRow {
 	key: string | null;
@@ -43,6 +57,82 @@ async function lastImports(ctx: Ctx, limit: number) {
 }
 
 export const methods: MethodMap = {
+	/**
+	 * Home screen: what to do, what is coming and the summary of the database. Batches come from
+	 * cohorts.list; this adds the numbers over all IČO.
+	 * → { today, horizonDays, db: { total, active, withPhone, ready, readyFresh, held, missingInSiebel },
+	 *     ares: { due, maxAgeDays }, operator: { due, maxAgeDays },
+	 *     raynet: { syncedAt, contacted, excluded, validDays, ending: [{ day, count }] },
+	 *     protectionEnds: [{ day, cohortId, cohortName, count }], lastImport: { at, name } | null, lastAudit }
+	 */
+	'dashboard.home': async (ctx) => {
+		const today = czechToday(ctx.now());
+		const db = (await ctx.db.one<Record<string, number>>(
+			`select count(*)::int as total,
+				(count(*) filter (where c.ico_valid is true))::int as active,
+				(count(*) filter (where exists (select 1 from company_phones hp where hp.ico = c.ico)))::int as "withPhone",
+				(count(*) filter (where c.state = 'superuser' and c.holder_type = 'superuser'))::int as held,
+				(count(*) filter (where c.state = 'neni_v_siebelu'))::int as "missingInSiebel"
+			 from companies c`
+		))!;
+		const ready = await countWhere(ctx, READY_FILTER);
+		const readyFresh = await countWhere(ctx, { ...READY_FILTER, raynet: 'not_contacted' });
+
+		const aresDays = Number(await getSetting(ctx.db, 'ares.max_age_days').catch(() => 30));
+		const aresMaxAgeDays = Number.isFinite(aresDays) && aresDays >= 0 ? Math.floor(aresDays) : 30;
+		const aresDue = (await ctx.db.one<{ n: number }>(
+			`select count(*)::int as n from companies where ico_verified_at is null or ico_verified_at < $1::timestamptz`,
+			[new Date(ctx.now().getTime() - aresMaxAgeDays * 86_400_000).toISOString()]
+		))!.n;
+		const phoneCheck = await phonesToCheckSql(ctx);
+		const operatorDue = (await ctx.db.one<{ n: number }>(
+			`select count(distinct p.ico)::int as n from company_phones p where ${phoneCheck.condition}`
+		))!.n;
+
+		const raynet = (await ctx.db.one<{ syncedAt: string | null; contacted: number; excluded: number }>(
+			`select max(synced_at)::text as "syncedAt",
+				(count(*) filter (where r.contacted))::int as contacted,
+				(count(*) filter (where r.excluded))::int as excluded
+			 from raynet_ico r join companies c on c.ico = r.ico`
+		))!;
+		const rawValid = Number(await getSetting(ctx.db, 'raynet.exclusion_valid_days').catch(() => 0));
+		const validDays = Number.isFinite(rawValid) && rawValid > 0 ? Math.floor(rawValid) : 0;
+		// Exclusions by Raynet that stop being valid within the horizon: these IČO can be called again.
+		const ending = validDays
+			? await ctx.db.query<{ day: string; count: number }>(
+					`select (r.excluded_on + $1::int)::text as day, count(*)::int as count
+					 from raynet_ico r join companies c on c.ico = r.ico
+					 where r.excluded and r.excluded_on is not null
+						and r.excluded_on + $1::int > $2::date and r.excluded_on + $1::int <= $2::date + $3::int
+					 group by 1 order by 1`,
+					[validDays, today, HORIZON_DAYS]
+				)
+			: [];
+		const protectionEnds = await ctx.db.query<{ day: string; cohortId: number | null; cohortName: string | null; count: number }>(
+			`select c.ownership_ends_on::text as day, c.cohort_id::int as "cohortId", max(co.code) as "cohortName", count(*)::int as count
+			 from companies c left join cohorts co on co.id = c.cohort_id
+			 where c.state = 'superuser' and c.holder_type = 'superuser' and c.ownership_ends_on is not null
+				and c.ownership_ends_on <= $1::date + $2::int
+			 group by 1, 2 order by 1, 2`,
+			[today, HORIZON_DAYS]
+		);
+		const imports = await lastImports(ctx, 1);
+		const lastAudit = await ctx.db.query(
+			`select id::int as id, at, actor_name, action, description from audit_log order by at desc, id desc limit 6`
+		);
+		return {
+			today,
+			horizonDays: HORIZON_DAYS,
+			db: { ...db, ready, readyFresh },
+			ares: { due: aresDue, maxAgeDays: aresMaxAgeDays },
+			operator: { due: operatorDue, maxAgeDays: phoneCheck.maxAgeDays },
+			raynet: { ...raynet, validDays, ending },
+			protectionEnds,
+			lastImport: (imports?.[0] as { at: string; name: string | null } | undefined) ?? null,
+			lastAudit
+		};
+	},
+
 	/**
 	 * { total, byState, byHolder, bySubjectType, byRegion, superuser: { count, limit, pct, warningPct, level },
 	 *   reps, cohorts, lastImports (null = table missing), lastAudit }

@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** The list of batches lives on the home page; this address stays for old links. */
+	/** The list of batches. */
 	import BatchList from './BatchList.svelte';
 </script>
 

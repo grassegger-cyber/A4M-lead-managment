@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import Building from '@lucide/svelte/icons/building';
 	import Upload from '@lucide/svelte/icons/upload';
+	import House from '@lucide/svelte/icons/house';
 	import Layers from '@lucide/svelte/icons/layers';
 	import Settings from '@lucide/svelte/icons/settings';
 	import ScrollText from '@lucide/svelte/icons/scroll-text';
@@ -25,7 +26,8 @@
 	});
 
 	const nav = [
-		{ href: '/', label: 'Várky', icon: Layers, also: '/davky' },
+		{ href: '/', label: 'Přehled', icon: House },
+		{ href: '/davky', label: 'Várky', icon: Layers },
 		{ href: '/ico', label: 'IČO', icon: Building },
 		{ href: '/import', label: 'Import', icon: Upload },
 		{ href: '/statistiky', label: 'Statistiky', icon: ChartColumn },
@@ -45,8 +47,7 @@
 		else if (auth.status === 'ready' && onLogin) void goto('/', { replaceState: true });
 	});
 
-	function isActive(href: string, also?: string): boolean {
-		if (also && (path === also || path.startsWith(also + '/'))) return true;
+	function isActive(href: string): boolean {
 		return href === '/' ? path === '/' : path === href || path.startsWith(href + '/');
 	}
 
@@ -80,7 +81,7 @@
 	<div class="shell">
 		<a class="skip" href="#obsah">Přeskočit na obsah</a>
 		<aside class="nav glass">
-			<a class="brand" href="/" aria-label="A4M Lead management, várky">
+			<a class="brand" href="/" aria-label="A4M Lead management, přehled">
 				<span class="logo-tile"><img src="/a4m-logo.png" alt="A4M" width="118" height="28" /></span>
 				<span class="brand-sub">Lead management</span>
 			</a>
@@ -88,7 +89,7 @@
 				<ul>
 					{#each nav as item (item.href)}
 						<li>
-							<a href={item.href} class:active={isActive(item.href, item.also)} aria-current={isActive(item.href, item.also) ? 'page' : undefined}>
+							<a href={item.href} class:active={isActive(item.href)} aria-current={isActive(item.href) ? 'page' : undefined}>
 								<item.icon size={18} />
 								<span>{item.label}</span>
 							</a>

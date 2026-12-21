@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Home screen: what needs attention now (deadlines of the file of statuses, robot late,
+	 * List of batches: what needs attention now (deadlines of the file of statuses, robot late,
 	 * batches being assembled) and all batches with their results.
 	 */
 	import { onMount } from 'svelte';
@@ -11,7 +11,7 @@
 	import Button from '$lib/components/Button.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import StateDot from '$lib/components/StateDot.svelte';
-	import { PHASE_LABELS, PHASE_STATES, ROBOT_ANSWER_DAYS, daysBetween, relativeDays, sendBy } from './labels';
+	import { PHASE_LABELS, PHASE_STATES, cohortAlerts, sendBy } from './labels';
 	import type { CohortRow } from './labels';
 
 	let rows = $state<CohortRow[] | null>(null);
@@ -32,59 +32,8 @@
 	}
 	onMount(load);
 
-	interface Alert {
-		id: number;
-		name: string;
-		text: string;
-		when: string;
-		urgent: boolean;
-		order: number;
-	}
-
 	/** What needs attention: nearest first. */
-	const alerts = $derived.by(() => {
-		const out: Alert[] = [];
-		for (const r of rows ?? []) {
-			const by = sendBy(r, reserveDays);
-			if (r.phase === 'protection' && by) {
-				const days = daysBetween(today, by);
-				if (days <= 7) {
-					out.push({
-						id: r.id,
-						name: r.name,
-						text: `Odeslat soubor statusů (${formatNumber(r.held)} IČO na ochraně)`,
-						when: days < 0 ? `po termínu ${formatDate(by)}` : `do ${formatDate(by)}, ${relativeDays(days)}`,
-						urgent: days <= 2,
-						order: days
-					});
-				}
-			}
-			if (r.phase === 'waiting' && r.sent_on) {
-				const waited = daysBetween(r.sent_on, today);
-				if (waited > ROBOT_ANSWER_DAYS) {
-					out.push({
-						id: r.id,
-						name: r.name,
-						text: 'Robot zatím neodpověděl, zkontrolujte výsledek',
-						when: `odesláno ${formatDate(r.sent_on)}, ${relativeDays(-waited)}`,
-						urgent: false,
-						order: 100 - waited
-					});
-				}
-			}
-			if (r.phase === 'draft') {
-				out.push({
-					id: r.id,
-					name: r.name,
-					text: `Rozpracovaná várka (${formatNumber(r.sent)} IČO), ještě neodeslaná robotovi`,
-					when: `založena ${formatDate(r.created_at)}`,
-					urgent: false,
-					order: 1000
-				});
-			}
-		}
-		return out.sort((a, b) => a.order - b.order);
-	});
+	const alerts = $derived(cohortAlerts(rows ?? [], reserveDays, today, { date: (d) => formatDate(d), number: (n) => formatNumber(n) }));
 
 	const share = (part: number, of: number) => (of > 0 ? formatPercent((part / of) * 100, 0) : '—');
 </script>
