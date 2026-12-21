@@ -7,6 +7,11 @@ on:
     # 5:07 UTC = 6:07 in winter, 7:07 in summer (Prague).
     - cron: '7 5 * * *'
   workflow_dispatch:
+    inputs:
+      zkusebni_lead:
+        description: Místo načtení založit jeden zkušební lead (zkouška zápisu)
+        type: boolean
+        default: false
 
 concurrency:
   group: raynet
@@ -50,4 +55,8 @@ jobs:
           export DATABASE_URL
           echo "::add-mask::$DATABASE_URL"
           export API_URL="https://${PROJECT_REF}.supabase.co/functions/v1/api"
-          node --experimental-strip-types scripts/raynet-sync.ts
+          if [ "${{ inputs.zkusebni_lead }}" = "true" ]; then
+            node --experimental-strip-types scripts/raynet-test-lead.ts
+          else
+            node --experimental-strip-types scripts/raynet-sync.ts
+          fi

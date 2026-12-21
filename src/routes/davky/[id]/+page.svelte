@@ -585,7 +585,8 @@
 				</section>
 
 				<section class="panel panel-pad card">
-					<h2>2. Ověřit operátora</h2>
+					<h2>2. Ověřit operátora <span class="text-muted">(nepovinné)</span></h2>
+					<p class="text-muted">Levnější je ověřit operátora až po výsledku robota: platí se pak jen za IČO s ANO.</p>
 					{#if checks.operator_due}
 						<p>
 							<strong class="num">{formatNumber(checks.operator_due)}</strong>
@@ -668,6 +669,27 @@
 			<section class="panel panel-pad card">
 				<h2>Várka je uzavřená</h2>
 				<p class="text-muted">Z várky už nedržíme žádné IČO na ochranném userovi. Vrácená IČO jde zařadit do další várky.</p>
+			</section>
+		{/if}
+
+		{#if phase === 'protection' || phase === 'done'}
+			<section class="panel panel-pad card">
+				<h2>Ověřit operátora</h2>
+				{#if checks.operator_due}
+					<p>
+						U IČO s výsledkem ANO a „Doplnit do Siebelu“ je
+						<strong class="num">{formatNumber(checks.operator_due)}</strong>
+						{plural(checks.operator_due, 'mobilní číslo', 'mobilní čísla', 'mobilních čísel')} bez ověření (nebo starší {checks.operatorMaxAgeDays} dní). IČO s
+						výsledkem NE se neověřují. Odhad ceny CheckMobi:
+						<strong class="num">{cost.toLocaleString('cs-CZ', { maximumFractionDigits: 2 })} {checks.currency}</strong>.
+					</p>
+					<div class="row">
+						<Button onclick={() => (operatorConfirmOpen = true)} disabled={running}>Ověřit operátora</Button>
+					</div>
+				{:else}
+					<p class="ok">Operátor je ověřený u všech mobilních čísel IČO s výsledkem ANO a „Doplnit do Siebelu“.</p>
+				{/if}
+				{#if progress}<p class="progress" aria-live="polite">{progress}</p>{/if}
 			</section>
 		{/if}
 

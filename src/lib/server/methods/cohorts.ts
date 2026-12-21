@@ -22,6 +22,13 @@ const HELD = `c.state = 'superuser' and c.holder_type = 'superuser'`;
 /** An IČO that has a Vodafone number (verified operator). */
 const HAS_VODAFONE = `exists (select 1 from company_phones vp where vp.ico = c.ico and vp.operator = 'VF')`;
 const HAS_PHONE = `exists (select 1 from company_phones hp where hp.ico = c.ico)`;
+/**
+ * Members (alias pm) whose phone numbers the operator check covers. While the batch is assembled
+ * it is everyone; once it went to the robot only the IČO the robot answered ANO or "doplň do
+ * Siebelu" (an IČO with NE is not ours, paying for its operator makes no sense).
+ */
+const operatorScope = (cohort: { status: string }) =>
+	cohort.status === 'draft' ? 'true' : `pm.robot_outcome in ('owned', 'missing_in_siebel')`;
 
 const COUNTS = `
 	(select count(*)::int from cohort_members m where m.cohort_id = co.id) as sent,
@@ -202,7 +209,7 @@ export const methods: MethodMap = {
 				(count(*) filter (where not ${HAS_PHONE}))::int as no_phone,
 				(count(*) filter (where not (c.state = any($3::text[])) and not (c.state = 'u_robota_ocisteni' and c.cohort_id = m.cohort_id)))::int as not_sendable,
 				(select count(*)::int from company_phones p join cohort_members pm on pm.ico = p.ico
-					where pm.cohort_id = $1 and ${phoneCheck.condition}) as operator_due
+					where pm.cohort_id = $1 and ${operatorScope(cohort)} and ${phoneCheck.condition}) as operator_due
 			 from cohort_members m join companies c on c.ico = m.ico
 			 where m.cohort_id = $1`,
 			[id, aresCutoff, sendable]
@@ -444,11 +451,11 @@ export const methods: MethodMap = {
 	 */
 	'cohorts.operatorNext': async (ctx: Ctx, args) => {
 		const id = cohortId(args);
-		await readCohort(ctx, id);
+		const cohort = await readCohort(ctx, id);
 		const limit = Math.min(60, Math.max(1, Math.floor(Number(args?.limit ?? 30)) || 30));
 		const afterId = Math.max(0, Math.floor(Number(args?.afterId ?? 0)) || 0);
 		const check = await phonesToCheckSql(ctx);
-		const due = `pm.cohort_id = $1 and p.id > $2 and ${check.condition}`;
+		const due = `pm.cohort_id = $1 and p.id > $2 and ${operatorScope(cohort)} and ${check.condition}`;
 		const next = await ctx.db.query<{ id: number }>(
 			`select p.id::int as id from company_phones p join cohort_members pm on pm.ico = p.ico where ${due} order by p.id limit ${limit}`,
 			[id, afterId]

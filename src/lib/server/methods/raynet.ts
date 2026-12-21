@@ -1,4 +1,5 @@
-// raynet.* methods: reading from Raynet CRM (REST API v2). Nothing is written to Raynet here.
+// raynet.* methods: reading from Raynet CRM (REST API v2). The only write is raynet.testLead: one
+// clearly named trial lead, to find out whether the key may create leads.
 // Secrets (Supabase → Edge Functions → Secrets): RAYNET_API_KEY, RAYNET_USERNAME, RAYNET_INSTANCE.
 import type { Ctx, MethodMap } from '../context.ts';
 import { DEFAULT_SERVICES, inTransaction } from '../context.ts';
@@ -326,5 +327,96 @@ export const methods: MethodMap = {
 			if (lists[lists.length - 1].status === 401) break;
 		}
 		return { lists, remaining };
+	},
+
+	/**
+	 * Trial of writing: creates ONE lead named as a test (fictional company, no real IČO or phone),
+	 * owned by the user the key belongs to, and reads it back. Returns ids, booleans and the names
+	 * of the code lists a batch of leads will need (category, source, territory, phase); never a
+	 * name of a person.
+	 */
+	'raynet.testLead': async (ctx) => {
+		const { services, headers } = credentials(ctx);
+		const username = (services.secret('RAYNET_USERNAME') ?? '').trim().toLowerCase();
+		const get = async (path: string): Promise<{ status: number; data: unknown }> => {
+			const response = await services.fetch(`${BASE}/${path}`, { headers });
+			const body = (await response.json().catch(() => null)) as { data?: unknown } | null;
+			return { status: response.status, data: body?.data ?? null };
+		};
+		const list = async (path: string) => {
+			const r = await get(`${path}/`);
+			const rows = Array.isArray(r.data) ? (r.data as Row[]) : [];
+			return { status: r.status, items: rows.map((x) => ({ id: Number(x.id), name: String(x.code01 ?? '') })) };
+		};
+		const users = await get('userAccount/?offset=0&limit=1000');
+		const userRows = Array.isArray(users.data) ? (users.data as Row[]) : [];
+		const me = userRows.find((u) => String(u.username ?? '').trim().toLowerCase() === username);
+		const ownerId = me ? (idOf((me as Row).person) ?? Number(me.id)) : null;
+		const codelists = {
+			category: await list('leadCategory'),
+			contactSource: await list('contactSource'),
+			territory: await list('territory'),
+			leadPhase: await list('leadPhase')
+		};
+		const pick = (items: { id: number; name: string }[], pattern: RegExp) => items.find((i) => pattern.test(i.name))?.id;
+		const body: Record<string, unknown> = {
+			topic: 'TEST Lead management – smazat',
+			priority: 'DEFAULT',
+			companyName: 'TEST Lead management (zkouška zápisu, smazat)',
+			regNumber: '00000000',
+			notice: 'Zkušební lead založený aplikací Lead management. Lze smazat.',
+			contactInfo: { tel1: '+420 000 000 000', tel1Type: 'Mobil' }
+		};
+		if (ownerId) body.owner = ownerId;
+		const category = pick(codelists.category.items, /^(po|právnick)/i);
+		const territory = pick(codelists.territory.items, /t-?mobile|^tm$/i);
+		if (category) body.category = category;
+		if (territory) body.territory = territory;
+		let created: Response;
+		try {
+			created = await services.fetch(`${BASE}/lead/`, {
+				method: 'PUT',
+				headers: { ...headers, 'content-type': 'application/json' },
+				body: JSON.stringify(body)
+			});
+		} catch {
+			throw new AppError('raynet_unavailable', 'Raynet teď neodpovídá. Zkuste to za chvíli znovu.', 503);
+		}
+		const createdBody = (await created.json().catch(() => null)) as { data?: { id?: number }; message?: string; translatedMessage?: string } | null;
+		const leadId = Number(createdBody?.data?.id) || null;
+		let readBack: Record<string, unknown> | null = null;
+		if (leadId) {
+			const lead = (await get(`lead/${leadId}/`)).data as Row | null;
+			if (lead) {
+				readBack = {
+					ownerIsKeyUser: ownerId !== null && idOf(lead.owner) === ownerId,
+					hasOwner: idOf(lead.owner) !== null,
+					regNumberKept: lead.regNumber === body.regNumber,
+					phoneKept: Boolean((lead.contactInfo as Row | null)?.tel1),
+					category: text((lead.category as Row | null)?.value),
+					territory: text((lead.territory as Row | null)?.value),
+					phase: text((lead.leadPhase as Row | null)?.value),
+					fields: fieldNames(lead)
+				};
+			}
+			await audit(ctx, 'raynet.test_lead', {
+				entity: 'raynet',
+				description: `Zkušební lead v Raynetu založen (č. ${leadId})`,
+				details: { leadId }
+			});
+		}
+		return {
+			status: created.status,
+			leadId,
+			// The name of the error only, no text of a record.
+			error: created.ok ? null : String(createdBody?.message ?? createdBody?.translatedMessage ?? '').slice(0, 120) || null,
+			usersStatus: users.status,
+			users: userRows.length,
+			keyUserFound: Boolean(me),
+			userFields: fieldNames(userRows[0]),
+			sent: { owner: Boolean(ownerId), category: Boolean(category), territory: Boolean(territory) },
+			readBack,
+			codelists
+		};
 	}
 };

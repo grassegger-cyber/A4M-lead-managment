@@ -29,7 +29,7 @@ export interface HandlerDeps {
 }
 
 /** Methods a scheduled job (header x-job-token, see migration 0314) may run. Nothing else. */
-const JOB_METHODS = new Set(['raynet.syncNext']);
+const JOB_METHODS = new Set(['raynet.syncNext', 'raynet.testLead']);
 
 async function sha256Hex(text: string): Promise<string> {
 	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));

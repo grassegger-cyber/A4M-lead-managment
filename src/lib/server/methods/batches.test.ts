@@ -212,6 +212,19 @@ describe('a batch assembled from a filter', () => {
 		).rejects.toMatchObject({ code: 'result_on_future' });
 	});
 
+	it('after the answer of the robot checks the operator only where the answer was not NE', async () => {
+		const before = (await call('cohorts.get', { id })).checks.operator_due;
+		// A new unverified mobile number of an IČO with ANO and of one with NE.
+		await db.run(`insert into company_phones (ico, phone) values ($1, '+420608111001'), ($2, '+420608111004')`, [ico(1), ico(4)]);
+		expect((await call('cohorts.get', { id })).checks.operator_due).toBe(before + 1);
+		lookups.length = 0;
+		let result = await call('cohorts.operatorNext', { id, limit: 30 });
+		while (result.remaining) result = await call('cohorts.operatorNext', { id, afterId: result.lastId, limit: 30 });
+		expect(lookups).toContain('+420608111001');
+		expect(lookups).not.toContain('+420608111004');
+		expect((await call('cohorts.get', { id })).checks.operator_due).toBe(0);
+	});
+
 	it('marks an IČO taken from the protective user and can undo it', async () => {
 		expect(await call('cohorts.markRemoved', { id, icos: [ico(2), ico(4)], removedOn: '2026-12-13', note: 'E-mail z Vodafonu' })).toEqual({ marked: 1 });
 		const removed = await db.one<Record<string, any>>(`select state, holder_type from companies where ico = $1`, [ico(2)]);
