@@ -60,6 +60,14 @@ async function diagnostics() {
 	);
 	const size = await db.one<{ mb: number }>(`select (pg_database_size(current_database()) / 1048576)::int as mb`);
 	console.log(`Velikost databáze: ${size!.mb} MB`);
+	const tables = await db.query<Record<string, string | number>>(
+		`select n.nspname || '.' || c.relname as name, (pg_total_relation_size(c.oid) / 1048576)::int as total,
+			(pg_relation_size(c.oid) / 1048576)::int as heap, (pg_indexes_size(c.oid) / 1048576)::int as idx,
+			coalesce(s.n_live_tup, 0)::int as live, coalesce(s.n_dead_tup, 0)::int as dead
+		 from pg_class c join pg_namespace n on n.oid = c.relnamespace left join pg_stat_all_tables s on s.relid = c.oid
+		 where c.relkind = 'r' order by pg_total_relation_size(c.oid) desc limit 12`
+	);
+	for (const t of tables) console.log(`Tabulka ${t.name}: ${t.total} MB (data ${t.heap}, indexy ${t.idx}), řádků ${t.live}, mrtvých ${t.dead}`);
 	console.log('IČO:', JSON.stringify(c));
 	console.log('Telefony:', JSON.stringify(p));
 	console.log('Počet čísel na IČO:', perIco.map((r) => `${r.cisel}: ${r.ico}`).join(', '));
