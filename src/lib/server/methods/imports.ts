@@ -1251,8 +1251,14 @@ export const methods: MethodMap = {
 			))!.n;
 			if (left > 0) return { done: false, finishedNow: false, import: summary(imp) };
 
-			// Finished: clean rows are no longer needed, problem rows stay for the report.
-			await tx.db.run(`delete from import_rows where import_id = $1 and status in ('new', 'update') and warnings is null`, [id]);
+			// Finished: clean rows are no longer needed. Problem rows stay for the report only when the
+			// setting keeps them for some days; with 0 all rows go at once (space on the free plan).
+			const keepProblems = Number(await getSetting(tx.db, 'retention.import_error_rows_days')) > 0;
+			await tx.db.run(
+				`delete from import_rows where import_id = $1${keepProblems ? ` and status in ('new', 'update') and warnings is null` : ''}`,
+				[id]
+			);
+			if (!keepProblems) await tx.db.run('update imports set rows_purged_at = $2 where id = $1', [id, tx.now()]);
 			await tx.db.run(`update imports set status = 'applied', applied_at = $2 where id = $1`, [id, tx.now()]);
 			if (imp.cohort_id) {
 				// The batch has an answer from the robot as soon as one of its members has a result.

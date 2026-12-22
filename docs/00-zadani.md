@@ -284,3 +284,9 @@ Thomas zadal postup znovu „od čisté louky“; ze starého řešení zůstáv
 11. Commit a push bez ptaní (Thomas 14. 12. 2026: „v pohodě všechny pushuj“).
 
 Později (nestaví se teď): soubor leadů pro Raynet, kontrola založení v Siebelu agentem, porovnání s Raynetem, hledání telefonů, reporty.
+
+### Změny z 22. 12. 2026 (rozhodnutí Thomase): šetření místa
+
+1. Databáze zůstává na tarifu zdarma (500 MB), aplikace proto místo vždy šetří.
+2. Reporty importů se po zápisu nedrží: pracovní řádky souboru se smažou hned, zdrojové soubory má Thomas. Report chyb jde stáhnout před zápisem.
+3. Seznam očištěný mimo aplikaci, který už obsahuje výsledek robota, jde nahrát jako várka jedním souborem; den, kdy se výsledek vrátil, je povinný.

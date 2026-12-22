@@ -24,6 +24,7 @@ Interní aplikace pro vedení A4M: řízení vlastnictví IČO v Siebelu a pří
 - Placené volání (CheckMobi) a hromadný zápis nikdy nespouštěj bez potvrzení Thomase.
 - Tipařský portál (`../Tipařský portál`) je jen zdroj ke čtení. Nic v něm neměň.
 - Co není ověřeno, označ jako neověřené. Nevydávej předpoklad za fakt.
+- Databáze musí zůstat na tarifu zdarma (Supabase, 500 MB; rozhodnutí Thomase 22. 12. 2026): vždy šetři místo. Neukládej kopie toho, co má Thomas v souborech nebo co jde znovu načíst, pracovní řádky importu maž hned po zápisu, nové tabulky a indexy jen když jsou nutné. Před velkým importem nebo hromadným zápisem změř velikost (workflow „ARES – doplnění údajů“ s volbou `jen_prehled`) a odhadni přírůstek.
 
 ## Git
 

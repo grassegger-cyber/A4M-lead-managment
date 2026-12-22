@@ -626,7 +626,7 @@
 				</div>
 				{#if imp.rowsPurgedAt}
 					<div class="panel panel-pad">
-						<p class="text-muted">Řádky tohoto importu už byly smazány (uplynula doba držení z nastavení). Zůstaly jen počty.</p>
+						<p class="text-muted">Řádky tohoto importu jsou smazané, šetří se místo v databázi. Zůstaly jen počty.</p>
 					</div>
 				{:else}
 					<Table
@@ -672,7 +672,7 @@
 			{/if}
 			<li><strong class="num">{formatNumber(counts.duplicate + counts.invalidIco + counts.error)}</strong> {plural(counts.duplicate + counts.invalidIco + counts.error, 'řádek se nezapíše', 'řádky se nezapíšou', 'řádků se nezapíše')} (duplicity, neplatná IČO, chyby).</li>
 		</ul>
-		<p class="text-muted">Založená IČO a jejich historii nejde hromadně vrátit zpět.</p>
+		<p class="text-muted">Založená IČO a jejich historii nejde hromadně vrátit zpět. Řádky souboru se po zápisu smažou, report chyb si případně stáhněte předem.</p>
 	{/if}
 </Confirm>
 

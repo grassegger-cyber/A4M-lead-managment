@@ -112,6 +112,9 @@ describe('imports: upload', () => {
 });
 
 describe('imports: validate, report, apply', () => {
+	// By default nothing is kept; this suite covers the report kept for some days.
+	beforeAll(() => setSetting('retention.import_error_rows_days', 30));
+
 	let id: number;
 
 	it('sorts the rows into new, existing, duplicates, invalid IČO and other errors', async () => {
@@ -294,6 +297,18 @@ describe('imports: validate, report, apply', () => {
 		await methods['imports.list'](later, {});
 		expect((await db.one<{ n: number }>('select count(*)::int as n from import_rows where import_id = $1', [id]))!.n).toBe(0);
 		await expectError(call('imports.reportStart', { id }), 'rows_purged');
+	});
+
+	it('with no retention deletes all rows, problems included, as soon as the import is written', async () => {
+		const last = await upload([
+			{ rowNo: 2, data: { ico: ico(9), name: 'Testovací firma 00009 s.r.o.' } },
+			{ rowNo: 3, data: { ico: '123' } }
+		]);
+		expect((await validateAll(last)).counts).toMatchObject({ new: 1, invalidIco: 1 });
+		const res = await call('imports.apply', { id: last, confirm: true });
+		expect(res.done).toBe(true);
+		expect(res.import.rowsPurgedAt).not.toBeNull();
+		expect((await db.one<{ n: number }>('select count(*)::int as n from import_rows where import_id = $1', [last]))!.n).toBe(0);
 	});
 });
 
