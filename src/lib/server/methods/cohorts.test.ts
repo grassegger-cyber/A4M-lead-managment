@@ -107,3 +107,22 @@ describe('a batch sent to the robot', () => {
 		expect(files[0]).toMatchObject({ total: 1, extended_count: 1 });
 	});
 });
+
+describe('a batch cleaned outside the application', () => {
+	it('takes a list that already carries the answer, with the day it came back', async () => {
+		const start = { mapping: { ico: ['ICO'], robot_status: ['RESULT'] }, purpose: 'cleaning', cohortName: 'Hotová várka' };
+		await expect(
+			call('imports.start', { ...start, filename: 'a.xlsx', declaredRows: 1, resultOn: '2026-12-01' })
+		).rejects.toMatchObject({ code: 'result_on_future' });
+		const imp = await runImport({ ...start, resultOn: '2026-11-20' }, [
+			{ rowNo: 2, data: { ico: ico(21), robot_status: 'Ano' } },
+			{ rowNo: 3, data: { ico: ico(22), robot_status: 'Ne' } },
+			{ rowNo: 4, data: { ico: ico(23), robot_status: 'Ano - Doplň do Siebelu' } }
+		]);
+		const { cohort } = await call('cohorts.get', { id: imp.cohortId });
+		expect(cohort).toMatchObject({
+			status: 'on_superuser', phase: 'protection', sent_on: '2026-11-20', result_on: '2026-11-20', first_end_on: '2026-12-20',
+			sent: 3, owned: 1, other_owner: 1, missing: 1, no_answer: 0, held: 1
+		});
+	});
+});

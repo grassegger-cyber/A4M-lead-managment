@@ -1007,14 +1007,16 @@ export const methods: MethodMap = {
 			if (!mapping.robot_status?.length) {
 				throw new AppError('robot_column_missing', 'Výstup z robota musí mít sloupec „Stav z robota“. Přiřaďte ho v kroku Sloupce souboru.');
 			}
-			// The day the answer came back: the protection runs from it (decision of Thomas, 30. 11. 2026).
-			if (args?.resultOn !== undefined && args?.resultOn !== null && args?.resultOn !== '') {
-				if (typeof args.resultOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(args.resultOn) || Number.isNaN(Date.parse(args.resultOn))) {
-					throw new AppError('result_on_invalid', 'Neplatné datum, kdy se výsledek vrátil.');
-				}
-				if (args.resultOn > czechToday(ctx.now())) throw new AppError('result_on_future', 'Datum, kdy se výsledek vrátil, nemůže být v budoucnosti.');
-				resultOn = args.resultOn;
+		}
+		// The day the answer came back: the protection runs from it (decision of Thomas, 30. 11. 2026).
+		// A list made outside the application may already carry the answer (a column "Stav z robota").
+		const carriesResult = purpose === 'robot_result' || (purpose === 'cleaning' && !!mapping.robot_status?.length);
+		if (carriesResult && args?.resultOn !== undefined && args?.resultOn !== null && args?.resultOn !== '') {
+			if (typeof args.resultOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(args.resultOn) || Number.isNaN(Date.parse(args.resultOn))) {
+				throw new AppError('result_on_invalid', 'Neplatné datum, kdy se výsledek vrátil.');
 			}
+			if (args.resultOn > czechToday(ctx.now())) throw new AppError('result_on_future', 'Datum, kdy se výsledek vrátil, nemůže být v budoucnosti.');
+			resultOn = args.resultOn;
 		}
 
 		return inTransaction(ctx, async (tx) => {
@@ -1186,7 +1188,8 @@ export const methods: MethodMap = {
 				if (imp.purpose === 'cleaning' && !imp.cohort_id) {
 					const cohort = await tx.db.one<{ id: number }>(
 						`insert into cohorts (code, status, sent_on, created_by, created_at) values ($1, 'at_robot', $2::date, $3, $4) returning id`,
-						[imp.cohort_name, czechToday(tx.now()), tx.actor.id, tx.now()]
+						// With the answer in the file, the batch was sent on that day at the latest.
+						[imp.cohort_name, resultDay(imp) ?? czechToday(tx.now()), tx.actor.id, tx.now()]
 					);
 					await tx.db.run('update imports set cohort_id = $2 where id = $1', [id, cohort!.id]);
 					await audit(tx, 'cohort.created', {

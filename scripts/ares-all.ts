@@ -58,6 +58,8 @@ async function diagnostics() {
 		`select id::int as id, purpose, status, coalesce(rows_new, 0) + coalesce(rows_update, 0) as rows, mapping, rules
 		 from imports order by id`
 	);
+	const size = await db.one<{ mb: number }>(`select (pg_database_size(current_database()) / 1048576)::int as mb`);
+	console.log(`Velikost databáze: ${size!.mb} MB`);
 	console.log('IČO:', JSON.stringify(c));
 	console.log('Telefony:', JSON.stringify(p));
 	console.log('Počet čísel na IČO:', perIco.map((r) => `${r.cisel}: ${r.ico}`).join(', '));

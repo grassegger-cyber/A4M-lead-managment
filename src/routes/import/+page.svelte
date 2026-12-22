@@ -49,6 +49,8 @@
 	let cohortName = $state(`Várka ${formatDate(new Date())}`);
 	// The day the answer of the robot came back: the protection (30 + 30 days) runs from it.
 	let resultOn = $state(toIsoDate(new Date()));
+	// The same day for a new batch whose file already has the answer; empty until entered.
+	let batchResultOn = $state('');
 
 	// ---------- step 1: file ----------
 	let step = $state<'file' | 'mapping' | 'uploading'>('file');
@@ -93,6 +95,8 @@
 	const missingRequired = $derived(
 		fields.filter((f) => (f.required || (purpose === 'robot_result' && f.key === 'robot_status')) && !usedFields.has(f.key))
 	);
+	const batchHasResult = $derived(purpose === 'cleaning' && usedFields.has('robot_status'));
+	const missingResultDay = $derived(batchHasResult && !batchResultOn);
 	// The table of columns is shown only on request or when something has to be decided there.
 	let showMap = $state(false);
 	// A column that was left unused in an earlier import (e.g. LOGIN in the robot's file) is not
@@ -299,7 +303,7 @@
 	const headerLabel = (index: number) => headers[index] || `Sloupec ${columnLetter(index)}`;
 
 	async function startUpload() {
-		if (!config || missingRequired.length || tooManyRows || !dataRows) return;
+		if (!config || missingRequired.length || missingResultDay || tooManyRows || !dataRows) return;
 		const mapping: Record<string, string[]> = {};
 		const headerMap: Record<string, string> = {};
 		columnFields.forEach((field, c) => {
@@ -319,6 +323,7 @@
 				headerMap,
 				purpose,
 				...(purpose === 'cleaning' ? { cohortName: cohortName.trim() } : {}),
+				...(batchHasResult ? { resultOn: batchResultOn } : {}),
 				...(purpose === 'robot_result' ? { cohortId: resultCohortId, resultOn } : {})
 			});
 			importId = imp.id;
@@ -459,7 +464,7 @@
 				<input type="radio" name="purpose" value="cleaning" bind:group={chosenPurpose} />
 				<span>
 					<strong>Várka, která už je u robota</strong>
-					<span class="text-muted">Seznam IČO, který jste robotovi poslali mimo aplikaci. Vznikne várka, ke které pak nahrajete výsledek. (Novou várku jinak sestavíte v seznamu IČO.)</span>
+					<span class="text-muted">Seznam IČO, který jste robotovi poslali mimo aplikaci. Vznikne várka, ke které pak nahrajete výsledek; když už ho soubor obsahuje (sloupec RESULT), zapíše se rovnou. (Novou várku jinak sestavíte v seznamu IČO.)</span>
 				</span>
 			</label>
 			{#if chosenPurpose === 'cleaning'}
@@ -543,6 +548,15 @@
 			/>
 		</div>
 	</div>
+
+	{#if batchHasResult}
+		<div class="panel panel-pad">
+			<p><strong>Soubor už obsahuje výsledek z robota, zapíše se rovnou s várkou „{cohortName.trim()}“.</strong></p>
+			<div class="cohort-name">
+				<DateInput label="Den, kdy se výsledek vrátil" hint="Povinné. Od tohoto dne běží ochrana na ochranném userovi." bind:value={batchResultOn} />
+			</div>
+		</div>
+	{/if}
 
 	<div class="panel block">
 		<div class="block-head">
@@ -654,7 +668,7 @@
 		{:else if uploadError}
 			<p class="alert" role="alert">{uploadError}</p>
 		{/if}
-		<Button onclick={startUpload} disabled={!!missingRequired.length || !dataRows || tooManyRows}>
+		<Button onclick={startUpload} disabled={!!missingRequired.length || missingResultDay || !dataRows || tooManyRows}>
 			Nahrát {formatNumber(dataRows)} {plural(dataRows, 'řádek', 'řádky', 'řádků')} ke kontrole
 		</Button>
 		<span class="text-muted">Do databáze se zatím nic nezapíše.</span>
