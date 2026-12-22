@@ -14,6 +14,10 @@ on:
         description: 'Jen přepsat data vzniku před rokem 1990 podle ARES'
         type: boolean
         default: false
+      uklid_importu:
+        description: 'Jen smazat pracovní řádky dokončených importů (uvolní místo)'
+        type: boolean
+        default: false
 
 concurrency:
   group: ares-${{ inputs.jen_prehled }}-${{ inputs.datum_vzniku }}
@@ -47,6 +51,7 @@ jobs:
         env:
           JEN_PREHLED: ${{ inputs.jen_prehled }}
           DATUM_VZNIKU: ${{ inputs.datum_vzniku }}
+          UKLID_IMPORTU: ${{ inputs.uklid_importu }}
         run: |
           set -euo pipefail
           # The address of the connection pooler comes from the link above; the password is added
@@ -60,7 +65,9 @@ jobs:
           ')
           export DATABASE_URL
           echo "::add-mask::$DATABASE_URL"
-          if [ "$DATUM_VZNIKU" = "true" ]; then
+          if [ "$UKLID_IMPORTU" = "true" ]; then
+            node --experimental-strip-types scripts/ares-all.ts --purge-import-rows
+          elif [ "$DATUM_VZNIKU" = "true" ]; then
             node --experimental-strip-types scripts/ares-all.ts --fix-founded
           elif [ "$JEN_PREHLED" = "true" ]; then
             node --experimental-strip-types scripts/ares-all.ts --diag-only

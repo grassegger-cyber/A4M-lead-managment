@@ -20,6 +20,7 @@ import type { AresSummary } from '../src/lib/server/verify.ts';
 const argv = process.argv.slice(2);
 const diagOnly = argv.includes('--diag-only');
 const fixFounded = argv.includes('--fix-founded');
+const purgeImportRows = argv.includes('--purge-import-rows');
 const workersArg = argv.indexOf('--workers');
 const WORKERS = Math.min(10, Math.max(1, Number(workersArg >= 0 ? argv[workersArg + 1] : 6) || 6));
 const url = process.env.DATABASE_URL;
@@ -223,9 +224,36 @@ async function fixFoundedBefore1990() {
 	}
 }
 
+/**
+ * The staged copy of the rows of finished imports, deleted before retention.import_error_rows_days
+ * passes, to free space on the free plan. Only the report of problem rows is lost; the written
+ * data stays. VACUUM FULL gives the space back to the size of the database.
+ */
+async function purgeFinishedImportRows() {
+	await inTransaction(ctx, async (tx) => {
+		const due = await tx.db.query<{ id: number }>(
+			`select id from imports where status in ('applied', 'cancelled') and rows_purged_at is null for update`
+		);
+		const ids = due.map((r) => Number(r.id));
+		if (!ids.length) return console.log('Není co uklízet.');
+		const rows = await tx.db.run('delete from import_rows where import_id = any($1::bigint[])', [ids]);
+		await tx.db.run('update imports set rows_purged_at = $2 where id = any($1::bigint[])', [ids, tx.now()]);
+		await audit(tx, 'import.rows_purged', {
+			entity: 'import',
+			description: `Smazány uložené řádky dokončených importů (${ids.length}) kvůli místu v databázi`,
+			details: { import_ids: ids, rows }
+		});
+		console.log(`Smazáno řádků: ${rows}, importů: ${ids.length}`);
+	});
+	await db.exec('vacuum full analyze import_rows');
+}
+
 try {
 	await diagnostics();
-	if (fixFounded) {
+	if (purgeImportRows) {
+		await purgeFinishedImportRows();
+		await diagnostics();
+	} else if (fixFounded) {
 		await fixFoundedBefore1990();
 		await diagnostics();
 	} else if (!diagOnly) {
