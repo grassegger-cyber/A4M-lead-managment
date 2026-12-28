@@ -38,6 +38,8 @@ function aresSubject(icoValue: string) {
 }
 const lookups: string[] = [];
 let creditLeft = Infinity;
+/** HTTP status of the answer without credit; its own code 5 decides, not the status. */
+let creditStatus = 400;
 const services: Services = {
 	secret: (name) => (name === 'CHECKMOBI_API_KEY' ? 'test-key' : undefined),
 	sleep: async () => {},
@@ -46,7 +48,7 @@ const services: Services = {
 		const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 		if (url.includes('checkmobi')) {
 			const phone = decodeURIComponent(url.split('/').pop()!);
-			if (creditLeft <= 0) return json({ error: 'credit' }, 402);
+			if (creditLeft <= 0) return json({ code: 5, error: 'Insufficient funds' }, creditStatus);
 			creditLeft--;
 			lookups.push(phone);
 			// Numbers ending in 3 are Vodafone, the rest T-Mobile.
@@ -138,7 +140,10 @@ describe('a batch assembled from a filter', () => {
 		lookups.length = 0;
 		creditLeft = 2;
 		const result = await call('cohorts.operatorNext', { id, limit: 10 });
-		expect(result).toMatchObject({ checked: 2, stopped: true, remaining: 0, lastId: 0 });
+		expect(result).toMatchObject({ checked: 2, stopped: true, remaining: 0, lastId: 0, failed: 0, error: 'Na účtu CheckMobi došel kredit.' });
+		for (creditStatus of [400, 402, 403]) {
+			await expect(call('cohorts.operatorNext', { id, limit: 30 })).rejects.toMatchObject({ message: 'Na účtu CheckMobi došel kredit.' });
+		}
 		expect(result.error).toContain('kredit');
 		creditLeft = Infinity;
 		expect(await call('cohorts.operatorNext', { id, afterId: result.lastId, limit: 10 })).toMatchObject({ checked: 2, remaining: 0 });

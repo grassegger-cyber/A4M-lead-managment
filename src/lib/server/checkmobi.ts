@@ -33,6 +33,9 @@ export function isCzechMobile(phone: string): boolean {
 	return /^\+420[67]\d{8}$/.test(phone);
 }
 
+/** Error code of the CheckMobi API: insufficient funds. */
+const INSUFFICIENT_FUNDS = 5;
+
 export class CheckMobiError extends Error {}
 
 export async function lookupMnp(
@@ -49,16 +52,19 @@ export async function lookupMnp(
 	} catch {
 		return { phone, operator: null, mccmnc: null, networkName: null, error: 'CheckMobi neodpověděl' };
 	}
-	// A wrong key stops the whole run: nothing else would succeed either.
-	if (response.status === 401 || response.status === 403) {
-		throw new CheckMobiError('CheckMobi odmítl klíč. Zkontrolujte CHECKMOBI_API_KEY v Supabase (Edge Functions → Secrets).');
-	}
-	if (response.status === 402) throw new CheckMobiError('Na účtu CheckMobi došel kredit.');
 	let body: any = null;
 	try {
 		body = await response.json();
 	} catch {
 		body = null;
+	}
+	// No credit or a wrong key stops the whole run: nothing else would succeed either.
+	// CheckMobi reports missing credit by its own error code; the documentation does not say with which HTTP status.
+	if (response.status === 402 || (!response.ok && Number(body?.code) === INSUFFICIENT_FUNDS)) {
+		throw new CheckMobiError('Na účtu CheckMobi došel kredit.');
+	}
+	if (response.status === 401 || response.status === 403) {
+		throw new CheckMobiError('CheckMobi odmítl klíč. Zkontrolujte CHECKMOBI_API_KEY v Supabase (Edge Functions → Secrets).');
 	}
 	if (!response.ok) return { phone, operator: null, mccmnc: null, networkName: null, error: `HTTP ${response.status}` };
 	const network = body?.current_network ?? body?.network ?? body ?? {};

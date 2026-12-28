@@ -270,8 +270,10 @@
 				afterId = r.lastId;
 				progress = `Operátor: ověřeno ${formatNumber(done)}, zbývá ${formatNumber(r.remaining)}…`;
 				if (r.stopped) {
-					toast.error(`Ověřování se zastavilo: ${r.error ?? 'CheckMobi odmítl další dotazy'}`);
-					break;
+					toast.error(
+						`Ověřování se zastavilo: ${r.error ?? 'CheckMobi odmítl další dotazy.'} Ověřeno ${formatNumber(done)} čísel, výsledky jsou uložené. Zbytek doověříte stejným tlačítkem.`
+					);
+					return;
 				}
 				if (!r.remaining) break;
 			}
