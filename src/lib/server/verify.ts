@@ -9,6 +9,7 @@ import { audit } from './companies-core.ts';
 import { getSetting } from './settings-core.ts';
 import { ARES_BATCH, AresError, aresData, aresVerdict, fetchAres } from './ares.ts';
 import { CHECKMOBI_SECRET, CheckMobiError, isCzechMobile, lookupMnp } from './checkmobi.ts';
+import type { LookupResult } from './checkmobi.ts';
 import { REGIONS } from '../regions.ts';
 
 /** States an IČO leaves for "Neaktivní IČO" when ARES says it is not active. */
@@ -190,6 +191,9 @@ export async function phonesToCheckSql(ctx: Ctx): Promise<{ condition: string; m
 	};
 }
 
+/** Numbers asked at the same time. The pace itself is the setting checkmobi.requests_per_minute. */
+const PARALLEL_LOOKUPS = 10;
+
 /** Looks up the given phone rows (ids) in CheckMobi and stores the operator. */
 export async function verifyOperators(ctx: Ctx, phoneIds: number[]): Promise<OperatorSummary> {
 	const summary: OperatorSummary = { checked: 0, failed: 0, vodafone: 0, other: 0, error: null, stopped: false };
@@ -208,47 +212,67 @@ export async function verifyOperators(ctx: Ctx, phoneIds: number[]): Promise<Ope
 		mapSetting && typeof mapSetting === 'object' && !Array.isArray(mapSetting)
 			? (mapSetting as Record<string, string>)
 			: { '23001': 'TM', '23002': 'O2', '23003': 'VF', default: 'jiny' };
-	const perMinute = await numberSetting(ctx, 'checkmobi.requests_per_minute', 120);
-	const pause = perMinute > 0 ? Math.ceil(60_000 / perMinute) : 0;
-	const phones = await ctx.db.query<{ id: number; ico: string; phone: string; operator: string | null }>(
-		`select id::int as id, ico, phone, operator from company_phones where id = any($1::bigint[]) order by id`,
+	const perMinute = await numberSetting(ctx, 'checkmobi.requests_per_minute', 600);
+	const phones = await ctx.db.query<{ id: number; ico: string; phone: string }>(
+		`select id::int as id, ico, phone from company_phones where id = any($1::bigint[]) order by id`,
 		[phoneIds]
 	);
-	for (const [index, row] of phones.entries()) {
-		if (!isCzechMobile(row.phone)) continue;
-		if (index > 0 && pause) await services.sleep(pause);
-		let result;
-		try {
-			result = await lookupMnp(services, key, row.phone, operatorMap);
-		} catch (e) {
-			if (e instanceof CheckMobiError) {
-				if (summary.checked || summary.failed) {
-					summary.error = e.message;
-					summary.stopped = true;
-					break;
-				}
-				throw new AppError('checkmobi_failed', e.message, 502);
+	const due = phones.filter((row) => isCzechMobile(row.phone));
+	for (let start = 0; start < due.length; start += PARALLEL_LOOKUPS) {
+		const group = due.slice(start, start + PARALLEL_LOOKUPS);
+		const startedAt = Date.now();
+		const answers = await Promise.allSettled(group.map((row) => lookupMnp(services, key, row.phone, operatorMap)));
+		const found: { id: number; result: LookupResult }[] = [];
+		let refused: CheckMobiError | null = null;
+		for (const [index, answer] of answers.entries()) {
+			if (answer.status === 'rejected') {
+				if (!(answer.reason instanceof CheckMobiError)) throw answer.reason;
+				refused = answer.reason;
+			} else if (answer.value.error || !answer.value.operator) {
+				summary.failed++;
+				summary.error ??= answer.value.error;
+			} else {
+				found.push({ id: group[index].id, result: answer.value });
+				summary.checked++;
+				if (answer.value.operator === 'VF') summary.vodafone++;
+				else summary.other++;
 			}
-			throw e;
 		}
-		if (result.error || !result.operator) {
-			summary.failed++;
-			summary.error ??= result.error;
-			continue;
+		// Every paid answer is stored, also when the rest of the group was refused.
+		if (found.length) {
+			await ctx.db.run(
+				`with a as (
+					select * from unnest($1::bigint[], $2::text[], $3::text[], $4::text[]) as t (id, operator, mccmnc, name)
+				), old as (
+					select p.id, p.ico, p.phone, p.operator from company_phones p join a on a.id = p.id
+				), u as (
+					update company_phones p set operator = a.operator, operator_mccmnc = a.mccmnc,
+						operator_name = nullif(a.name, ''), operator_verified_at = $5
+					from a where p.id = a.id
+				)
+				insert into company_changes (ico, at, field, old_value, new_value, source, source_ref, subject, actor_name)
+				select old.ico, $5, 'operator', old.operator, a.operator, 'checkmobi', null, old.phone, $6
+				from old join a on a.id = old.id`,
+				[
+					found.map((f) => f.id),
+					found.map((f) => f.result.operator),
+					found.map((f) => f.result.mccmnc),
+					found.map((f) => f.result.networkName ?? ''),
+					ctx.now(),
+					ctx.actor.name
+				]
+			);
 		}
-		summary.checked++;
-		if (result.operator === 'VF') summary.vodafone++;
-		else summary.other++;
-		const now = ctx.now();
-		await ctx.db.run(
-			`update company_phones set operator = $2, operator_mccmnc = $3, operator_name = $4, operator_verified_at = $5 where id = $1`,
-			[row.id, result.operator, result.mccmnc, result.networkName, now]
-		);
-		await ctx.db.run(
-			`insert into company_changes (ico, at, field, old_value, new_value, source, source_ref, subject, actor_name)
-			 values ($1, $2, 'operator', $3, $4, 'checkmobi', null, $5, $6)`,
-			[row.ico, now, row.operator, result.operator, row.phone, ctx.actor.name]
-		);
+		if (refused) {
+			if (!summary.checked && !summary.failed) throw new AppError('checkmobi_failed', refused.message, 502);
+			summary.error = refused.message;
+			summary.stopped = true;
+			break;
+		}
+		if (perMinute > 0 && start + PARALLEL_LOOKUPS < due.length) {
+			const wait = (group.length * 60_000) / perMinute - (Date.now() - startedAt);
+			if (wait > 0) await services.sleep(Math.ceil(wait));
+		}
 	}
 	await audit(ctx, 'operator.checked', {
 		entity: 'companies',

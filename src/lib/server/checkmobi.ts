@@ -44,11 +44,18 @@ export async function lookupMnp(
 	phone: string,
 	operatorMap: Record<string, string>
 ): Promise<LookupResult> {
-	let response: Response;
-	try {
-		response = await services.fetch(`${BASE}/lookup/mnp/${encodeURIComponent(phone)}`, {
+	const ask = () =>
+		services.fetch(`${BASE}/lookup/mnp/${encodeURIComponent(phone)}`, {
 			headers: { authorization: key, accept: 'application/json' }
 		});
+	let response: Response;
+	try {
+		response = await ask();
+		// Too many requests at once: wait and ask again, the number was not looked up.
+		for (let attempt = 1; response.status === 429 && attempt <= 3; attempt++) {
+			await services.sleep(attempt * 2000);
+			response = await ask();
+		}
 	} catch {
 		return { phone, operator: null, mccmnc: null, networkName: null, error: 'CheckMobi neodpověděl' };
 	}

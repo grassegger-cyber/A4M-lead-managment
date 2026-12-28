@@ -484,7 +484,7 @@ export const methods: MethodMap = {
 	'cohorts.operatorNext': async (ctx: Ctx, args) => {
 		const id = cohortId(args);
 		const cohort = await readCohort(ctx, id);
-		const limit = Math.min(60, Math.max(1, Math.floor(Number(args?.limit ?? 30)) || 30));
+		const limit = Math.min(60, Math.max(1, Math.floor(Number(args?.limit ?? 60)) || 60));
 		const afterId = Math.max(0, Math.floor(Number(args?.afterId ?? 0)) || 0);
 		const check = await phonesToCheckSql(ctx);
 		const due = `pm.cohort_id = $1 and p.id > $2 and ${operatorScope(cohort)} and ${check.condition}`;

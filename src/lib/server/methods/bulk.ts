@@ -15,7 +15,7 @@ import { applyManualState } from './company-edit.ts';
 /** IČO changed in one call of bulk.setState (each one locked and logged on its own). */
 const STATE_STEP = 200;
 /** Phone numbers looked up in one call of bulk.operatorNext (the lookups are paced). */
-const OPERATOR_STEP = 30;
+const OPERATOR_STEP = 60;
 
 function afterIco(args: any): string {
 	const after = typeof args?.after === 'string' ? args.after : '';

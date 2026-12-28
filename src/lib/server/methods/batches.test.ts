@@ -40,6 +40,8 @@ const lookups: string[] = [];
 let creditLeft = Infinity;
 /** HTTP status of the answer without credit; its own code 5 decides, not the status. */
 let creditStatus = 400;
+/** How many of the next lookups CheckMobi refuses as too many at once. */
+let busyAnswers = 0;
 const services: Services = {
 	secret: (name) => (name === 'CHECKMOBI_API_KEY' ? 'test-key' : undefined),
 	sleep: async () => {},
@@ -49,6 +51,10 @@ const services: Services = {
 		if (url.includes('checkmobi')) {
 			const phone = decodeURIComponent(url.split('/').pop()!);
 			if (creditLeft <= 0) return json({ code: 5, error: 'Insufficient funds' }, creditStatus);
+			if (busyAnswers > 0) {
+				busyAnswers--;
+				return json({ error: 'Too many requests' }, 429);
+			}
 			creditLeft--;
 			lookups.push(phone);
 			// Numbers ending in 3 are Vodafone, the rest T-Mobile.
@@ -146,7 +152,8 @@ describe('a batch assembled from a filter', () => {
 		}
 		expect(result.error).toContain('kredit');
 		creditLeft = Infinity;
-		expect(await call('cohorts.operatorNext', { id, afterId: result.lastId, limit: 10 })).toMatchObject({ checked: 2, remaining: 0 });
+		busyAnswers = 2; // asked again after a while, nothing is lost or marked as failed
+		expect(await call('cohorts.operatorNext', { id, afterId: result.lastId, limit: 10 })).toMatchObject({ checked: 2, failed: 0, remaining: 0 });
 		expect(lookups).toHaveLength(4);
 	});
 
