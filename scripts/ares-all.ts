@@ -69,6 +69,22 @@ async function diagnostics() {
 		 where c.relkind = 'r' order by pg_total_relation_size(c.oid) desc limit 12`
 	);
 	for (const t of tables) console.log(`Tabulka ${t.name}: ${t.total} MB (data ${t.heap}, indexy ${t.idx}), řádků ${t.live}, mrtvých ${t.dead}`);
+	// Batches: counts and a fingerprint of the whole list, to recognise which file a batch came from
+	// without printing an IČO or the name of the batch.
+	const print = (where: string) =>
+		`left(md5(string_agg(m.ico::text, ',' order by m.ico::text collate "C") filter (where ${where})), 12)`;
+	const batches = await db.query<Record<string, unknown>>(
+		`select co.id::int as varka, co.status, co.sent_on::text as odeslano, co.result_on::text as vysledek,
+			count(m.ico)::int as ico, (count(*) filter (where m.robot_outcome = 'owned'))::int as ano,
+			(count(*) filter (where m.robot_outcome = 'missing_in_siebel'))::int as doplnit,
+			(count(*) filter (where m.robot_outcome = 'other_owner'))::int as ne,
+			(count(*) filter (where m.planned_status is not null))::int as se_statusem,
+			(count(*) filter (where m.status_sent_on is not null))::int as status_odeslan,
+			(count(*) filter (where m.removed_on is not null))::int as odebrano,
+			${print('true')} as otisk, ${print(`m.robot_outcome in ('owned', 'missing_in_siebel')`)} as otisk_bez_ne
+		 from cohorts co left join cohort_members m on m.cohort_id = co.id group by co.id order by co.id`
+	);
+	for (const b of batches) console.log('Várka:', JSON.stringify(b));
 	console.log('IČO:', JSON.stringify(c));
 	console.log('Telefony:', JSON.stringify(p));
 	console.log('Počet čísel na IČO:', perIco.map((r) => `${r.cisel}: ${r.ico}`).join(', '));
