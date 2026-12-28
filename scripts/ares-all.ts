@@ -83,6 +83,9 @@ async function diagnostics() {
 			(count(*) filter (where m.robot_outcome in ('owned', 'missing_in_siebel') and exists
 				(select 1 from company_phones p where p.ico = m.ico and p.phone ~ '^\\+420[67][0-9]{8}$')))::int as ano_s_mobilem,
 			(count(*) filter (where exists (select 1 from company_phones p where p.ico = m.ico)))::int as s_telefonem,
+			(select count(*)::int from company_phones p join cohort_members pm on pm.ico = p.ico where pm.cohort_id = co.id
+				and pm.robot_outcome in ('owned', 'missing_in_siebel') and p.phone ~ '^\\+420[67][0-9]{8}$' and p.operator_verified_at is null) as neovereno,
+			(count(m.raynet_lead_id))::int as leadu,
 			(count(*) filter (where m.planned_status is not null))::int as se_statusem,
 			(count(*) filter (where m.status_sent_on is not null))::int as status_odeslan,
 			(count(*) filter (where m.removed_on is not null))::int as odebrano,
@@ -92,6 +95,15 @@ async function diagnostics() {
 		 from cohorts co left join cohort_members m on m.cohort_id = co.id group by co.id order by co.id`
 	);
 	for (const b of batches) console.log('Várka:', JSON.stringify(b));
+	const files = await db.query<Record<string, unknown>>(
+		`select r.id::int as soubor, r.cohort_id::int as varka, r.created_at::date::text as vytvoren, r.confirmed_at::date::text as potvrzen,
+			r.cancelled_at::date::text as zahozen, r.total, r.extend_count as prodlouzit,
+			(count(i.ico) filter (where m.robot_outcome is distinct from 'owned'))::int as bez_ano
+		 from status_returns r left join status_return_items i on i.return_id = r.id
+			left join cohort_members m on m.cohort_id = r.cohort_id and m.ico = i.ico
+		 group by r.id order by r.id`
+	);
+	for (const f of files) console.log('Soubor statusů:', JSON.stringify(f));
 	// Where the phone numbers are and are not, by the day the IČO came to the database and by its batch.
 	const coverage = await db.query<Record<string, unknown>>(
 		`select c.created_at::date::text as zalozeno, coalesce((select string_agg(m.cohort_id::text, '+' order by m.cohort_id)

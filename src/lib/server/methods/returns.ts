@@ -130,13 +130,14 @@ export const methods: MethodMap = {
 			params.push(value);
 			conditions.push(`c.ownership_ends_on ${op} $${params.length}::date`);
 		}
-		// A file for one batch: only its members.
+		// A file for one batch: only its members the robot answered ANO. NE and "doplň do Siebelu"
+		// are not ours, they are neither extended nor listed (Thomas, 28. 12. 2026).
 		let cohortId: number | null = null;
 		if (args?.cohortId !== undefined && args?.cohortId !== null && args?.cohortId !== '') {
 			cohortId = Math.floor(Number(args.cohortId));
 			if (!Number.isInteger(cohortId) || cohortId < 1) throw new AppError('cohort_invalid', 'Neplatná várka.');
 			params.push(cohortId);
-			conditions.push(`c.ico in (select m.ico from cohort_members m where m.cohort_id = $${params.length})`);
+			conditions.push(`c.ico in (select m.ico from cohort_members m where m.cohort_id = $${params.length} and m.robot_outcome = 'owned')`);
 		}
 		return inTransaction(ctx, async (tx) => {
 			const found = await tx.db.query<{ ico: string; extended: boolean; status: string | null }>(

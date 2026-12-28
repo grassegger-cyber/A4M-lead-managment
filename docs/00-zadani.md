@@ -290,3 +290,8 @@ Později (nestaví se teď): soubor leadů pro Raynet, kontrola založení v Sie
 1. Databáze zůstává na tarifu zdarma (500 MB), aplikace proto místo vždy šetří.
 2. Reporty importů se po zápisu nedrží: pracovní řádky souboru se smažou hned, zdrojové soubory má Thomas. Report chyb jde stáhnout před zápisem.
 3. Seznam očištěný mimo aplikaci, který už obsahuje výsledek robota, jde nahrát jako várka jedním souborem; den, kdy se výsledek vrátil, je povinný.
+
+### Změny z 28. 12. 2026 (rozhodnutí Thomase)
+
+1. Den, kdy robot vrátil výsledek, se zadává při každém nahrání výsledku a jde později opravit u várky („Upravit várku“); konec ochrany se posune s ním.
+2. V souboru statusů várky jsou jen IČO s výsledkem ANO, která držíme. IČO s NE a „Doplnit do Siebelu“ se neprodlužují a v souboru nejsou.

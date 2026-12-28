@@ -692,8 +692,8 @@
 							nejpozději <strong class="num" class:late={deadline < today}>{formatDate(deadline)}</strong> ({relativeDays(daysBetween(today, deadline))}){/if}.{/if}
 				</p>
 				<p class="text-muted">
-					V souboru statusů dostane IČO se statusem ten status, ostatní „Prodloužit o 30 dnů“ (prodloužit jde jen jednou, potom zůstane status
-					prázdný). Když přijde e-mail, že nám IČO vzali, vyberte ho v seznamu níže a zvolte „Odebráno z ochrany“.
+					V souboru statusů jsou jen IČO s výsledkem ANO, která držíme; NE a „Doplnit do Siebelu“ se neprodlužují a v souboru nejsou. IČO se
+					statusem dostane ten status, ostatní „Prodloužit o 30 dnů“ (prodloužit jde jen jednou, potom zůstane status prázdný). Když přijde e-mail, že nám IČO vzali, vyberte ho v seznamu níže a zvolte „Odebráno z ochrany“.
 				</p>
 				<div class="row">
 					<Button onclick={makeStatusFile} loading={fileBusy} disabled={!!openFile}><Download size={18} /> Připravit soubor statusů</Button>

@@ -279,10 +279,14 @@ describe('a batch assembled from a filter', () => {
 	it('puts the final status into the file of statuses and returns the IČO', async () => {
 		await expect(call('cohorts.setStatus', { id, icos: [ico(4)], status: 'interest' })).rejects.toMatchObject({ code: 'nothing_updated' });
 		await expect(call('cohorts.setStatus', { id, icos: [ico(1)], status: 'bad' })).rejects.toMatchObject({ code: 'status_invalid' });
+		// An IČO with NE is never extended, not even when we still hold it from an earlier batch.
+		const before = await db.one<Record<string, any>>(`select state, holder_type, ownership_ends_on from companies where ico = $1`, [ico(4)]);
+		await db.run(`update companies set state = 'superuser', holder_type = 'superuser', ownership_ends_on = '2027-01-10' where ico = $1`, [ico(4)]);
 		// Without a status the file extends the IČO.
 		let file = await call('returns.file', { cohortId: id });
 		expect(file.rows).toEqual([[ico(1), 'Prodloužit o 30 dnů']]);
 		await call('returns.cancel', { id: file.id });
+		await db.run(`update companies set state = $2, holder_type = $3, ownership_ends_on = $4 where ico = $1`, [ico(4), before!.state, before!.holder_type, before!.ownership_ends_on]);
 		expect(await call('cohorts.setStatus', { id, icos: [ico(1)], status: 'interest' })).toEqual({ updated: 1 });
 		file = await call('returns.file', { cohortId: id });
 		expect(file).toMatchObject({ extendCount: 0, statusCount: 1, blankCount: 0 });
