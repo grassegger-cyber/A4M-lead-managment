@@ -80,6 +80,9 @@ async function diagnostics() {
 			count(m.ico)::int as ico, (count(*) filter (where m.robot_outcome = 'owned'))::int as ano,
 			(count(*) filter (where m.robot_outcome = 'missing_in_siebel'))::int as doplnit,
 			(count(*) filter (where m.robot_outcome = 'other_owner'))::int as ne,
+			(count(*) filter (where m.robot_outcome in ('owned', 'missing_in_siebel') and exists
+				(select 1 from company_phones p where p.ico = m.ico and p.phone ~ '^\\+420[67][0-9]{8}$')))::int as ano_s_mobilem,
+			(count(*) filter (where exists (select 1 from company_phones p where p.ico = m.ico)))::int as s_telefonem,
 			(count(*) filter (where m.planned_status is not null))::int as se_statusem,
 			(count(*) filter (where m.status_sent_on is not null))::int as status_odeslan,
 			(count(*) filter (where m.removed_on is not null))::int as odebrano,

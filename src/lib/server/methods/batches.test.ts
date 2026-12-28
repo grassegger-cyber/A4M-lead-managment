@@ -236,6 +236,17 @@ describe('a batch assembled from a filter', () => {
 		expect(lookups).toContain('+420608111001');
 		expect(lookups).not.toContain('+420608111004');
 		expect((await call('cohorts.get', { id })).checks.operator_due).toBe(0);
+		// "Nothing due" alone would also be true without any number: the IČO without a mobile are counted.
+		const { checks, cohort } = await call('cohorts.get', { id });
+		expect(checks.operator_icos).toBe(cohort.owned + cohort.missing);
+		await db.run(`update company_phones set phone = '+420212000001' where phone = '+420608111001'`);
+		const mobiles = await db.one<{ n: number }>(
+			`select count(distinct p.ico)::int as n from company_phones p join cohort_members m on m.ico = p.ico
+			 where m.cohort_id = $1 and m.robot_outcome <> 'other_owner' and p.phone ~ '^[+]420[67][0-9]{8}$'`,
+			[id]
+		);
+		expect((await call('cohorts.get', { id })).checks.operator_no_mobile).toBe(checks.operator_icos - mobiles!.n);
+		await db.run(`update company_phones set phone = '+420608111001' where phone = '+420212000001'`);
 	});
 
 	it('marks an IČO taken from the protective user and can undo it', async () => {

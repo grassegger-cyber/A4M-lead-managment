@@ -70,6 +70,8 @@ jobs:
           ')
           export DATABASE_URL
           echo "::add-mask::$DATABASE_URL"
+          # Only whether the key is there; its value is never shown.
+          if supabase secrets list --project-ref "$PROJECT_REF" | grep -q CHECKMOBI_API_KEY; then echo "Klíč CheckMobi: je"; else echo "Klíč CheckMobi: chybí"; fi
           if [ -n "$DEN_VYSLEDKU" ]; then
             node --experimental-strip-types scripts/ares-all.ts --result-day "$DEN_VYSLEDKU"
           elif [ "$UKLID_IMPORTU" = "true" ]; then

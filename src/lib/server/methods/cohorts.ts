@@ -209,7 +209,10 @@ export const methods: MethodMap = {
 				(count(*) filter (where not ${HAS_PHONE}))::int as no_phone,
 				(count(*) filter (where not (c.state = any($3::text[])) and not (c.state = 'u_robota_ocisteni' and c.cohort_id = m.cohort_id)))::int as not_sendable,
 				(select count(*)::int from company_phones p join cohort_members pm on pm.ico = p.ico
-					where pm.cohort_id = $1 and ${operatorScope(cohort)} and ${phoneCheck.condition}) as operator_due
+					where pm.cohort_id = $1 and ${operatorScope(cohort)} and ${phoneCheck.condition}) as operator_due,
+				(select count(*)::int from cohort_members pm where pm.cohort_id = $1 and ${operatorScope(cohort)}) as operator_icos,
+				(select count(*)::int from cohort_members pm where pm.cohort_id = $1 and ${operatorScope(cohort)}
+					and not exists (select 1 from company_phones p where p.ico = pm.ico and p.phone ~ '^\\+420[67][0-9]{8}$')) as operator_no_mobile
 			 from cohort_members m join companies c on c.ico = m.ico
 			 where m.cohort_id = $1`,
 			[id, aresCutoff, sendable]

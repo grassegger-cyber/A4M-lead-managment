@@ -40,6 +40,9 @@
 		no_phone: number;
 		not_sendable: number;
 		operator_due: number;
+		/** IČO the operator check covers, and those of them without any mobile number. */
+		operator_icos: number;
+		operator_no_mobile: number;
 		aresMaxAgeDays: number;
 		operatorMaxAgeDays: number;
 		pricePerLookup: number;
@@ -530,6 +533,24 @@
 	}
 </script>
 
+{#snippet operatorNothingDue()}
+	{#if checks}
+		{@const withMobile = checks.operator_icos - checks.operator_no_mobile}
+		{#if withMobile}
+			<p class="ok">
+				Operátor je ověřený u všech <span class="num">{formatNumber(withMobile)}</span> IČO, u kterých známe mobilní číslo.
+			</p>
+		{/if}
+		{#if checks.operator_no_mobile}
+			<p class:warn={!withMobile}>
+				{#if !withMobile}Operátora není na čem ověřit.{/if}
+				Bez mobilního čísla: <strong class="num">{formatNumber(checks.operator_no_mobile)}</strong> z {formatNumber(checks.operator_icos)} IČO.
+				Čísla doplníte přes <a href="/import">Import</a>.
+			</p>
+		{/if}
+	{/if}
+{/snippet}
+
 <svelte:head><title>{c ? c.name : 'Várka'} · Lead management A4M</title></svelte:head>
 
 <div class="page">
@@ -608,7 +629,7 @@
 						</p>
 						<Button onclick={() => (operatorConfirmOpen = true)} disabled={running}>Ověřit operátora</Button>
 					{:else}
-						<p class="ok">Operátor je ověřený u všech mobilních čísel.</p>
+						{@render operatorNothingDue()}
 					{/if}
 					<p class="text-muted">
 						S Vodafonem: <strong class="num">{formatNumber(checks.vodafone)}</strong> · bez telefonu:
@@ -700,7 +721,7 @@
 						<Button onclick={() => (operatorConfirmOpen = true)} disabled={running}>Ověřit operátora</Button>
 					</div>
 				{:else}
-					<p class="ok">Operátor je ověřený u všech mobilních čísel IČO s výsledkem ANO a „Doplnit do Siebelu“.</p>
+					{@render operatorNothingDue()}
 				{/if}
 				{#if progress}<p class="progress" aria-live="polite">{progress}</p>{/if}
 			</section>
