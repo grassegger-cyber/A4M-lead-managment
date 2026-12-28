@@ -348,7 +348,11 @@ export const methods: MethodMap = {
 		});
 	},
 
-	/** args: { id, name?, note? } */
+	/**
+	 * args: { id, name?, note?, resultOn? } → { ok, moved }. resultOn corrects the day the answer of the
+	 * robot came back: the protection of the IČO that count from the old day moves by the same number of
+	 * days (an IČO with its own start of ownership stays).
+	 */
 	'cohorts.update': async (ctx: Ctx, args) => {
 		const id = cohortId(args);
 		return inTransaction(ctx, async (tx) => {
@@ -360,8 +364,33 @@ export const methods: MethodMap = {
 			}
 			await tx.db.run('update cohorts set code = $2, note = $3 where id = $1', [id, name, note]);
 			await tx.db.run('update imports set cohort_name = $2 where cohort_id = $1', [id, name]);
-			await audit(tx, 'cohort.renamed', { entity: 'cohort', entityId: id, description: `Várka č. ${id}: „${cohort.name}“ → „${name}“` });
-			return { ok: true };
+			if (name !== cohort.name || args?.resultOn === undefined) {
+				await audit(tx, 'cohort.renamed', { entity: 'cohort', entityId: id, description: `Várka č. ${id}: „${cohort.name}“ → „${name}“` });
+			}
+			let moved = 0;
+			if (args?.resultOn !== undefined && args.resultOn !== cohort.result_on) {
+				const day = isoDate(args.resultOn, 'den, kdy se výsledek vrátil');
+				if (!cohort.result_on) throw new AppError('no_result', 'Várka ještě nemá výsledek z robota. Den se zadává při jeho nahrání.', 409);
+				if (day > czechToday(tx.now())) throw new AppError('result_on_future', 'Datum, kdy se výsledek vrátil, nemůže být v budoucnosti.');
+				if (cohort.sent_on && day < cohort.sent_on) {
+					throw new AppError('result_before_sent', 'Výsledek se nemohl vrátit dřív, než várka odešla robotovi.');
+				}
+				moved = await tx.db.run(
+					`update companies c set owned_from = $3::date, ownership_ends_on = c.ownership_ends_on + ($3::date - $2::date)
+					 from cohort_members m
+					 where m.cohort_id = $1 and m.robot_outcome = 'owned' and c.ico = m.ico and ${HELD}
+						and c.cohort_id = m.cohort_id and c.owned_from = $2::date`,
+					[id, cohort.result_on, day]
+				);
+				await tx.db.run('update cohorts set result_on = $2::date, day_zero_on = $2::date where id = $1', [id, day]);
+				await audit(tx, 'cohort.result_day_changed', {
+					entity: 'cohort',
+					entityId: id,
+					description: `Várka „${name}“: den výsledku z robota ${cohort.result_on} → ${day}, konec ochrany posunut u ${moved} IČO`,
+					details: { from: cohort.result_on, to: day, rows: moved }
+				});
+			}
+			return { ok: true, moved };
 		});
 	},
 

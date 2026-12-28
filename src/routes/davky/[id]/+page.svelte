@@ -437,13 +437,20 @@
 	let editOpen = $state(false);
 	let editName = $state('');
 	let editNote = $state('');
+	let editResultOn = $state('');
 	let editBusy = $state(false);
 	let editError = $state<string | null>(null);
 	async function saveEdit() {
 		editBusy = true;
 		editError = null;
 		try {
-			await call('cohorts.update', { id, name: editName, note: editNote });
+			const { moved } = await call<{ moved: number }>('cohorts.update', {
+				id,
+				name: editName,
+				note: editNote,
+				...(c?.result_on ? { resultOn: editResultOn } : {})
+			});
+			if (moved) toast.success(`Konec ochrany je posunutý u ${formatNumber(moved)} IČO.`);
 			editOpen = false;
 			await load();
 		} catch (e) {
@@ -550,9 +557,10 @@
 					onclick={() => {
 						editName = c!.name;
 						editNote = c!.note ?? '';
+						editResultOn = c!.result_on ?? '';
 						editError = null;
 						editOpen = true;
-					}}>Upravit název</Button
+					}}>Upravit várku</Button
 				>
 				{#if phase === 'draft'}
 					<Button variant="ghost" onclick={() => (deleteOpen = true)}>Smazat</Button>
@@ -973,11 +981,14 @@
 	<div class="form">
 		<Field label="Název" bind:value={editName} maxlength={80} />
 		<Field label="Poznámka" optional multiline rows={3} bind:value={editNote} maxlength={500} />
+		{#if c?.result_on}
+			<DateInput label="Den, kdy se výsledek vrátil" hint="Podle tohoto dne se přepočítá konec ochrany i termín souboru statusů." bind:value={editResultOn} />
+		{/if}
 		{#if editError}<p class="error" role="alert">{editError}</p>{/if}
 	</div>
 	{#snippet footer()}
 		<Button variant="secondary" onclick={() => (editOpen = false)} disabled={editBusy}>Zrušit</Button>
-		<Button onclick={saveEdit} loading={editBusy} disabled={!editName.trim()}>Uložit</Button>
+		<Button onclick={saveEdit} loading={editBusy} disabled={!editName.trim() || (!!c?.result_on && !editResultOn)}>Uložit</Button>
 	{/snippet}
 </Dialog>
 

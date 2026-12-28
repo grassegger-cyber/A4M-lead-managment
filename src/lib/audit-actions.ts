@@ -20,6 +20,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	'cohort.removed_mark_undone': 'Zrušeno označení „Odebráno z ochrany“',
 	'cohort.status_set': 'Nastaven status IČO ve várce',
 	'cohort.renamed': 'Várka přejmenována',
+	'cohort.result_day_changed': 'Opraven den výsledku z robota',
 	'cohort.deleted': 'Rozpracovaná várka smazána',
 	'ares.checked': 'Ověření IČO v ARES',
 	'operator.checked': 'Ověření operátora (CheckMobi)',

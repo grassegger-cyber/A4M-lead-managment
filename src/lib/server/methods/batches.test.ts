@@ -212,6 +212,19 @@ describe('a batch assembled from a filter', () => {
 		).rejects.toMatchObject({ code: 'result_on_future' });
 	});
 
+	it('corrects the day the answer came back and moves the protection with it', async () => {
+		await expect(call('cohorts.update', { id, resultOn: '2026-12-31' })).rejects.toMatchObject({ code: 'result_on_future' });
+		await db.run(`update cohorts set sent_on = '2026-12-10' where id = $1`, [id]);
+		await expect(call('cohorts.update', { id, resultOn: '2026-12-09' })).rejects.toMatchObject({ code: 'result_before_sent' });
+		expect(await call('cohorts.update', { id, resultOn: '2026-12-11' })).toEqual({ ok: true, moved: 2 });
+		const row = () => db.one(`select owned_from, ownership_ends_on from companies where ico = $1`, [ico(1)]);
+		expect(await row()).toEqual({ owned_from: '2026-12-11', ownership_ends_on: '2027-01-10' });
+		expect((await call('cohorts.get', { id })).cohort).toMatchObject({ result_on: '2026-12-11', first_end_on: '2027-01-10' });
+		expect(await call('cohorts.update', { id, resultOn: '2026-12-12' })).toEqual({ ok: true, moved: 2 });
+		expect(await row()).toEqual({ owned_from: '2026-12-12', ownership_ends_on: '2027-01-11' });
+		await db.run(`update cohorts set sent_on = $2 where id = $1`, [id, today]);
+	});
+
 	it('after the answer of the robot checks the operator only where the answer was not NE', async () => {
 		const before = (await call('cohorts.get', { id })).checks.operator_due;
 		// A new unverified mobile number of an IČO with ANO and of one with NE.

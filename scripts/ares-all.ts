@@ -14,6 +14,7 @@ import { DEFAULT_SERVICES, inTransaction, systemCtx } from '../src/lib/server/co
 import { audit } from '../src/lib/server/companies-core.ts';
 import { getSetting } from '../src/lib/server/settings-core.ts';
 import { ARES_BATCH, aresData, fetchAres } from '../src/lib/server/ares.ts';
+import { methods as cohortMethods } from '../src/lib/server/methods/cohorts.ts';
 import { verifyInAres } from '../src/lib/server/verify.ts';
 import type { AresSummary } from '../src/lib/server/verify.ts';
 
@@ -21,6 +22,7 @@ const argv = process.argv.slice(2);
 const diagOnly = argv.includes('--diag-only');
 const fixFounded = argv.includes('--fix-founded');
 const purgeImportRows = argv.includes('--purge-import-rows');
+const resultDayArg = argv.indexOf('--result-day');
 const workersArg = argv.indexOf('--workers');
 const WORKERS = Math.min(10, Math.max(1, Number(workersArg >= 0 ? argv[workersArg + 1] : 6) || 6));
 const url = process.env.DATABASE_URL;
@@ -81,6 +83,8 @@ async function diagnostics() {
 			(count(*) filter (where m.planned_status is not null))::int as se_statusem,
 			(count(*) filter (where m.status_sent_on is not null))::int as status_odeslan,
 			(count(*) filter (where m.removed_on is not null))::int as odebrano,
+			(select min(c.ownership_ends_on)::text || ' až ' || max(c.ownership_ends_on)::text from companies c
+				where c.cohort_id = co.id and c.state = 'superuser' and c.holder_type = 'superuser') as konec_ochrany,
 			${print('true')} as otisk, ${print(`m.robot_outcome in ('owned', 'missing_in_siebel')`)} as otisk_bez_ne
 		 from cohorts co left join cohort_members m on m.cohort_id = co.id group by co.id order by co.id`
 	);
@@ -266,7 +270,12 @@ async function purgeFinishedImportRows() {
 
 try {
 	await diagnostics();
-	if (purgeImportRows) {
+	if (resultDayArg >= 0) {
+		// '<batch>:<YYYY-MM-DD>': the day the robot returned the answer, same method as in the app.
+		const [id, resultOn] = String(argv[resultDayArg + 1]).split(':');
+		console.log('Oprava dne výsledku:', JSON.stringify(await cohortMethods['cohorts.update'](ctx, { id, resultOn })));
+		await diagnostics();
+	} else if (purgeImportRows) {
 		await purgeFinishedImportRows();
 		await diagnostics();
 	} else if (fixFounded) {

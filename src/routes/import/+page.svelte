@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 	import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 	import { call } from '$lib/api';
-	import { formatDate, formatDateTime, formatNumber, plural, toIsoDate } from '$lib/format';
+	import { formatDate, formatDateTime, formatNumber, plural } from '$lib/format';
 	import DateInput from '../ico/DateInput.svelte';
 	import { cellText, columnLetter } from '$lib/import/cells';
 	import { guessMapping, headerKey, isEmptyRawRow } from '$lib/import/rows';
@@ -48,9 +48,8 @@
 	const purpose = $derived<'database' | 'cleaning' | 'robot_result'>(resultCohortId ? 'robot_result' : chosenPurpose);
 	let cohortName = $state(`Várka ${formatDate(new Date())}`);
 	// The day the answer of the robot came back: the protection (30 + 30 days) runs from it.
-	let resultOn = $state(toIsoDate(new Date()));
-	// The same day for a new batch whose file already has the answer; empty until entered.
-	let batchResultOn = $state('');
+	// Entered before every upload of an answer, never filled in: today is often not that day.
+	let resultOn = $state('');
 
 	// ---------- step 1: file ----------
 	let step = $state<'file' | 'mapping' | 'uploading'>('file');
@@ -95,8 +94,8 @@
 	const missingRequired = $derived(
 		fields.filter((f) => (f.required || (purpose === 'robot_result' && f.key === 'robot_status')) && !usedFields.has(f.key))
 	);
-	const batchHasResult = $derived(purpose === 'cleaning' && usedFields.has('robot_status'));
-	const missingResultDay = $derived(batchHasResult && !batchResultOn);
+	const hasResult = $derived(purpose === 'robot_result' || (purpose === 'cleaning' && usedFields.has('robot_status')));
+	const missingResultDay = $derived(hasResult && !resultOn);
 	// The table of columns is shown only on request or when something has to be decided there.
 	let showMap = $state(false);
 	// A column that was left unused in an earlier import (e.g. LOGIN in the robot's file) is not
@@ -323,8 +322,8 @@
 				headerMap,
 				purpose,
 				...(purpose === 'cleaning' ? { cohortName: cohortName.trim() } : {}),
-				...(batchHasResult ? { resultOn: batchResultOn } : {}),
-				...(purpose === 'robot_result' ? { cohortId: resultCohortId, resultOn } : {})
+				...(hasResult ? { resultOn } : {}),
+				...(purpose === 'robot_result' ? { cohortId: resultCohortId } : {})
 			});
 			importId = imp.id;
 			sent = 0;
@@ -447,9 +446,6 @@
 			<p class="text-muted">
 				Soubor musí mít sloupec IČO a sloupec s výsledkem (RESULT: ANO / NE / ANO - doplň do Siebelu). Výsledek se zapíše k IČO této várky.
 			</p>
-			<div class="cohort-name">
-				<DateInput label="Den, kdy se výsledek vrátil" hint="Od tohoto dne běží ochrana na ochranném userovi." bind:value={resultOn} />
-			</div>
 		</div>
 	{:else}
 		<div class="panel panel-pad purpose" role="radiogroup" aria-label="K čemu soubor slouží">
@@ -549,11 +545,15 @@
 		</div>
 	</div>
 
-	{#if batchHasResult}
+	{#if hasResult}
 		<div class="panel panel-pad">
-			<p><strong>Soubor už obsahuje výsledek z robota, zapíše se rovnou s várkou „{cohortName.trim()}“.</strong></p>
+			<p>
+				<strong>
+					{#if purpose === 'robot_result'}Kdy robot vrátil výsledek k várce „{resultCohortName || `č. ${resultCohortId}`}“?{:else}Soubor už obsahuje výsledek z robota, zapíše se rovnou s várkou „{cohortName.trim()}“.{/if}
+				</strong>
+			</p>
 			<div class="cohort-name">
-				<DateInput label="Den, kdy se výsledek vrátil" hint="Povinné. Od tohoto dne běží ochrana na ochranném userovi." bind:value={batchResultOn} />
+				<DateInput label="Den, kdy se výsledek vrátil" hint="Povinné, i když soubor nahráváte později. Od tohoto dne běží ochrana na ochranném userovi." bind:value={resultOn} />
 			</div>
 		</div>
 	{/if}
