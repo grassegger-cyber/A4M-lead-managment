@@ -92,6 +92,21 @@ async function diagnostics() {
 		 from cohorts co left join cohort_members m on m.cohort_id = co.id group by co.id order by co.id`
 	);
 	for (const b of batches) console.log('Várka:', JSON.stringify(b));
+	// Where the phone numbers are and are not, by the day the IČO came to the database and by its batch.
+	const coverage = await db.query<Record<string, unknown>>(
+		`select c.created_at::date::text as zalozeno, coalesce((select string_agg(m.cohort_id::text, '+' order by m.cohort_id)
+				from cohort_members m where m.ico = c.ico), 'bez várky') as varka,
+			count(*)::int as ico, (count(*) filter (where exists (select 1 from company_phones p where p.ico = c.ico)))::int as s_telefonem,
+			(count(*) filter (where c.name is not null))::int as s_nazvem
+		 from companies c group by 1, 2 order by 1, 2`
+	);
+	for (const c of coverage) console.log('Telefony podle původu:', JSON.stringify(c));
+	const phoneTotals = await db.one<Record<string, unknown>>(
+		`select count(*)::int as cisel, count(distinct ico)::int as ico,
+			(count(*) filter (where phone ~ '^\\+420[67][0-9]{8}$'))::int as mobilu,
+			(select count(*)::int from company_changes where field like 'phone%' and new_value is null) as smazanych from company_phones`
+	);
+	console.log('Telefony celkem:', JSON.stringify(phoneTotals));
 	console.log('IČO:', JSON.stringify(c));
 	console.log('Telefony:', JSON.stringify(p));
 	console.log('Počet čísel na IČO:', perIco.map((r) => `${r.cisel}: ${r.ico}`).join(', '));
